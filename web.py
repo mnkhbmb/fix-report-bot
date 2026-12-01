@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import io
 import secrets
+import threading
 import time
 import os
 import re
@@ -230,10 +231,41 @@ async def logout(request):
     return r
 
 
+# ── 🎤 Whisper (faster-whisper, CPU) ──
+WHISPER = os.environ.get("WHISPER_MODEL", "")   # small / medium / large-v3; хоосон бол Chrome-ийн таниулагч
+_wm = None
+_WLOCK = threading.Lock()
+
+
+def transcribe_audio(data: bytes) -> str:
+    """Бичлэг (webm/mp4/ogg) → монгол текст. Загварыг анх хэрэглэхэд татаж санах ойд үлдээнэ."""
+    global _wm
+    with _WLOCK:   # ponytail: нэг зэрэг 1 бичлэг (CPU-г бүтэн ашиглана); олон хүн зэрэг ярьвал дараалална
+        if _wm is None:
+            from faster_whisper import WhisperModel
+            _wm = WhisperModel(WHISPER, device="cpu", compute_type="int8")
+        segs, _ = _wm.transcribe(io.BytesIO(data), language="mn", beam_size=1, vad_filter=True)
+        return " ".join(s.text.strip() for s in segs).strip()
+
+
+async def transcribe_post(request):
+    if not WHISPER:
+        return web.json_response({"error": "WHISPER_MODEL тохируулаагүй"}, status=503)
+    data = await request.read()
+    t0 = time.time()
+    try:
+        text = await asyncio.to_thread(transcribe_audio, data)
+    except Exception as e:
+        return web.json_response({"error": f"Дуу таних: {e}"}, status=400)
+    sec = round(time.time() - t0, 1)
+    print(f"🎤 whisper {WHISPER}: {len(data) // 1024} KB → {sec} сек", flush=True)
+    return web.json_response({"text": text, "sec": sec})
+
+
 async def me_get(request):
     me = request["me"]
     return web.json_response({"email": me, "name": USERS.get(me, me), "admin": me == ADMIN,
-                              "users": USERS, "login": bool(CLIENT_ID)})
+                              "users": USERS, "login": bool(CLIENT_ID), "whisper": bool(WHISPER)})
 
 
 def _pdf(body: bytes, name: str, **headers) -> web.Response:
@@ -476,6 +508,7 @@ def make_app(sheets, bot=None) -> web.Application:
     app.router.add_get("/api/tasks/notes", notes_get)
     app.router.add_post("/api/tasks/notes", notes_post)
     app.router.add_post("/api/chat", chat_post)
+    app.router.add_post("/api/transcribe", transcribe_post)
     app.router.add_post("/api/log/tag", log_tag)
     app.router.add_post("/api/tasks/photo", task_photo)
     app.router.add_get("/photos/{name}", photo_get)

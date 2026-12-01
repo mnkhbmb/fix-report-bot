@@ -173,6 +173,7 @@ async def main():
         assistant.run_tool(s, "add_log", {"text": "x", "date": "13/11"}, acts); assert False
     except ValueError:
         pass
+    await whisper_api()
     await multi_user()
     print("ok — test_act.pdf, test_report.pdf")
 
@@ -239,6 +240,24 @@ async def multi_user():
     except ValueError:
         pass
     web.CLIENT_ID = ""
+
+
+
+async def whisper_api():
+    """🎤 /api/transcribe: WHISPER_MODEL-гүй бол 503, байвал бичлэг → текст (загвар хуурамч)."""
+    web.PIN = ""
+    async with TestClient(TestServer(web.make_app(MemSheets()))) as c:
+        assert (await c.post("/api/transcribe", data=b"x")).status == 503
+        assert (await (await c.get("/api/me")).json())["whisper"] is False
+        web.WHISPER, real = "small", web.transcribe_audio
+        web.transcribe_audio = lambda data: f"сайн уу {len(data)}"
+        try:
+            r = await c.post("/api/transcribe", data=b"abc")
+            assert r.status == 200 and (await r.json())["text"] == "сайн уу 3"
+            assert (await (await c.get("/api/me")).json())["whisper"] is True
+        finally:
+            web.WHISPER, web.transcribe_audio = "", real
+
 
 if __name__ == "__main__":
     asyncio.run(main())

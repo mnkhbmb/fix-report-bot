@@ -392,8 +392,9 @@ async function doAction(a) {
 // 🎤 Chrome-ийн дуу таних (mn-MN). Дэмжихгүй бол утасны гарын 🎤-г ашиглана.
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (!SR) $('#mic').hidden = true;
-let rec;
-function listen() {
+let rec, mr;
+async function listen() {
+  if (ME.whisper) return whisper();
   if (rec) return rec.stop();
   rec = new SR(); rec.lang = 'mn-MN'; rec.interimResults = true;
   const base = $('#aiText').value ? $('#aiText').value + ' ' : '';
@@ -401,6 +402,25 @@ function listen() {
   rec.onend = () => { rec = null; $('#mic').classList.remove('rec'); };
   rec.onerror = e => { if (e.error !== 'aborted') alert('Дуу таних: ' + e.error); };
   $('#mic').classList.add('rec'); rec.start();
+}
+
+// 🎤 Whisper (сервер дээр): дарж ярина, дахин дарахад зогсоож текст болгоно
+async function whisper() {
+  if (mr) return mr.stop();
+  let st;
+  try { st = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { return alert('Микрофон: ' + e.message); }
+  const chunks = [];
+  mr = new MediaRecorder(st);
+  mr.ondataavailable = e => chunks.push(e.data);
+  mr.onstop = async () => {
+    st.getTracks().forEach(t => t.stop());
+    mr = null; $('#mic').classList.remove('rec');
+    try {
+      const r = await (await api('/api/transcribe', { method: 'POST', body: new Blob(chunks, { type: chunks[0]?.type }) })).json();
+      $('#aiText').value = ($('#aiText').value ? $('#aiText').value + ' ' : '') + r.text;
+    } catch (e) { alert(e.message); }
+  };
+  mr.start(); $('#mic').classList.add('rec');
 }
 
 // ── Тайлан ──
@@ -781,6 +801,7 @@ addItem();
 (async () => {
   try { ME = await (await api('/api/me')).json(); } catch { return; }   // нэвтрээгүй бол login цонх гарсан
   $('#sheetLink').hidden = !ME.admin;
+  if (ME.whisper) $('#mic').hidden = false;
   if (ME.login) $('#who').innerHTML = ` · ${esc(ME.name)} · <a href="#" onclick="logout();return false" style="color:var(--accent);text-decoration:none">Гарах</a>`;
   show('tasks');   // нүүр таб — Ажлууд
 })();
