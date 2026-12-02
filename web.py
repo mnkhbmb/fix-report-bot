@@ -242,7 +242,11 @@ def transcribe_audio(data: bytes) -> str:
     global _wm
     with _WLOCK:   # ponytail: нэг зэрэг 1 бичлэг (CPU-г бүтэн ашиглана); олон хүн зэрэг ярьвал дараалална
         if _wm is None:
+            import av
             from faster_whisper import WhisperModel
+            # ponytail: шинэ PyAV metadata_errors-ийг хассан, faster-whisper дамжуулсаар байна — хаяна
+            _open = av.open
+            av.open = lambda *a, metadata_errors=None, **k: _open(*a, **k)
             _wm = WhisperModel(WHISPER, device="cpu", compute_type="int8")
         segs, _ = _wm.transcribe(io.BytesIO(data), language="mn", beam_size=1, vad_filter=True)
         return " ".join(s.text.strip() for s in segs).strip()
