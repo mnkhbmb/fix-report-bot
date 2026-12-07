@@ -424,6 +424,11 @@ async function askAI() {
   saveChat(); drawChat(); b.disabled = false; b.textContent = 'Илгээх';
   scrollTo(0, document.body.scrollHeight);
 }
+function toAct(text) {
+  show('ai');
+  $('#aiText').value = `Энэ ажлаас хүлээлцэх акт бэлдье:\n${text}`;
+  askAI();
+}
 async function doAction(a) {
   if (a.type === 'report_pdf') {
     const qs = `from=${a.start}&to=${a.end}&tag=${encodeURIComponent(a.tag || '')}&scope=${scope()}`;
@@ -515,6 +520,7 @@ async function loadLog() {
     // ⋯ цэс: tag + нэгтгэх (нэг өдрийн өөр бичлэгийн доор оруулах / салгах)
     const menu = (e, tops) => `<select class="mv" aria-label="Цэс" onchange="logAct(${e.row}, this.value)">
         <option value="_" selected hidden>⋯</option>
+        <option value="act">📄 Акт болгох</option>
         <optgroup label="Tag">${TAGS.map(t => `<option value="tag:${esc(t)}">${esc(t)}</option>`).join('')}
           <option value="tag:+">＋ Шинэ tag...</option><option value="tag:">↺ Автомат</option><option value="tag:-">✕ Tag-гүй</option></optgroup>
         <optgroup label="Нэгтгэх">${e.parent ? '<option value="unpar">↑ Салгах</option>' : ''}
@@ -558,6 +564,7 @@ function groupDay(list) {
 const LOG = {}, TAGS = [...$('#tagFilter').options].slice(1).map(o => o.value);
 async function logAct(row, v) {
   const e = LOG[row];
+  if (v === 'act') return toAct(`${e.date}: ${e.text}`);
   let body;
   if (v.startsWith('tag:')) {
     let tag = v.slice(4);
@@ -620,6 +627,7 @@ async function loadTasks() {
     const mover = (t, d) => `<select class="mv" aria-label="Цэс" onchange="move('${esc(t.id)}', this.value)">
         <option value="_" selected hidden>⋯</option>
         <option value="📝">📝 Тэмдэглэл</option>
+        <option value="📄">📄 Акт болгох</option>
         ${ME.login && !t.parent && !d && t.owner === ME.email ? `<option value="team:${team ? '' : '1'}">${team ? '👤 Миний руу шилжүүлэх' : '👥 Баг руу шилжүүлэх'}</option>` : ''}
         <option value="📷">📷 Зураг нэмэх</option>
         <optgroup label="Tag">${TAGS.map(x => `<option value="tag:${esc(x)}">${esc(x)}</option>`).join('')}
@@ -676,6 +684,12 @@ async function move(id, parent) {
     taskPick.click(); return loadTasks();
   }
   let body = { id, parent };
+  if (parent === '📄') {
+    const t = BYID[id], notes = await (await api('/api/tasks/notes?id=' + encodeURIComponent(id))).json().catch(() => []);
+    const main = BYID[t.parent];
+    return toAct((main ? main.text + ' › ' : '') + t.text + (t.note ? ' — ' + t.note : '') +
+                 (notes.length ? '\nТэмдэглэл:\n' + notes.map(n => '- ' + n.text).join('\n') : ''));
+  }
   if (parent === '📝') { NOTE = NOTE === id ? '' : id; return loadTasks(); }
   if (parent === 'due') {   // огноо сонгогч (утсан дээр календарь) — showPicker дэмжихгүй бол prompt
     const dp = $('#duePick');
@@ -794,7 +808,15 @@ function calDay() {
       `<div class="task${t.status === 'Хийсэн' ? ' done' : ''}"><div class="t" style="flex:1">${t.urgent ? '🔥 ' : ''}${t.tag ? `<span class="tag">${esc(t.tag)}</span>` : ''}${esc(t.text)}${scope() === 'team' ? `<span class="note"> · ${esc(nameOf(t.owner))}</span>` : ''}</div></div>`).join('') : '') +
     (es.length ? '<p class="muted" style="margin:10px 0 4px">Тайлан</p>' + es.map(e =>
       `<div class="entry${isFin(e) ? ' fin' : ''}"><time>${esc(e.time)}</time>${by(e)}${e.tag ? `<span class="tag">${esc(e.tag)}</span>` : ''}${esc(e.text)}</div>`).join('') : '') +
-    (ts.length || es.length ? '' : '<p class="muted">Энэ өдөр юу ч алга.</p>');
+    (ts.length || es.length ? '' : '<p class="muted">Энэ өдөр юу ч алга.</p>') +
+    `<div class="line"><input id="calText" placeholder="Энэ өдөр дуусах ажил нэмэх" onkeydown="if(event.key==='Enter')calAdd()">
+       <button class="btn" onclick="calAdd()">+</button></div>`;
+}
+async function calAdd() {
+  const t = $('#calText').value.trim();
+  if (!t) return;
+  try { await postJSON('/api/tasks', { text: t, due: CALSEL, team: scope() === 'team' }); } catch (e) { return alert(e.message); }
+  await loadCal(); $('#calText').focus();
 }
 const day_label = k => { const d = new Date(k + 'T00:00'); return `${k} · ${['Ням', 'Даваа', 'Мягмар', 'Лхагва', 'Пүрэв', 'Баасан', 'Бямба'][d.getDay()]}`; };
 
