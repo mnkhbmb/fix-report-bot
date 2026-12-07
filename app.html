@@ -121,7 +121,7 @@
   /* Доод таб */
   nav { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line);
         padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); display: flex; justify-content: center; }
-  nav .in { max-width: 560px; width: 100%; display: grid; grid-template-columns: repeat(4, 1fr); }
+  nav .in { max-width: 560px; width: 100%; display: grid; grid-template-columns: repeat(5, 1fr); }
   /* Туслах */
   .msg { padding: 10px 12px; border-radius: 14px; margin-bottom: 8px; max-width: 88%; white-space: pre-wrap; }
   .msg.user { background: var(--accent); color: #fff; margin-left: auto; border-bottom-right-radius: 4px; }
@@ -133,6 +133,46 @@
   nav button.on { color: var(--accent); font-weight: 600; }
   #login { position: fixed; inset: 0; z-index: 50; background: var(--bg); display: grid; place-items: center; text-align: center; padding: 16px; }
   .by { color: var(--accent); font-weight: 600; margin-right: 4px; }
+
+  /* 📅 Календарь */
+  .calhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .calhead b { flex: 1; text-align: center; }
+  .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+  .cal .wd { font-size: 11px; color: var(--muted); text-align: center; padding: 2px 0; }
+  .cal .d { min-height: 54px; border-radius: 8px; background: var(--bg); padding: 3px; font-size: 12px; cursor: pointer;
+            border: 2px solid transparent; overflow: hidden; }
+  .cal .d.out { opacity: .35; }
+  .cal .d.today { border-color: var(--accent); }
+  .cal .d.sel { background: var(--accent-soft); }
+  .cal .d .n { font-weight: 600; }
+  .cal .d .ti { display: none; }
+  .cal .dots { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 2px; }
+  .cal .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .cal .dot.late { background: var(--danger); }
+  .cal .dot.done { background: var(--ok); }
+  .cal .lc { font-size: 10px; color: var(--muted); }
+
+  /* 🖥 Өргөн дэлгэц: таб зүүн талд, оруулах хэсэг + жагсаалт зэрэгцэнэ */
+  @media (min-width: 960px) {
+    body { padding-left: 200px; }
+    nav { top: 0; right: auto; width: 200px; border-top: 0; border-right: 1px solid var(--line); padding: 16px 10px;
+          display: block; }
+    nav .in { display: flex; flex-direction: column; gap: 2px; }
+    nav button { display: flex; align-items: center; gap: 10px; padding: 10px 12px; font-size: 15px; border-radius: 10px; text-align: left; }
+    nav button span { display: inline; font-size: 20px; }
+    nav button.on { background: var(--accent-soft); }
+    header, main { max-width: 1100px; }
+    main { padding-bottom: 32px; }
+    #tab-log:not([hidden]), #tab-tasks:not([hidden]) { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
+    #tab-log > .card:first-child, #tab-tasks > .card:first-child { position: sticky; top: 16px; }
+    #tab-act, #tab-ai { max-width: 720px; }
+    .ask { bottom: 16px; }
+    .cal .d { min-height: 96px; }
+    .cal .d .ti { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 1.5; }
+    .cal .d .ti.late { color: var(--danger); }
+    .cal .d .ti.done { color: var(--muted); text-decoration: line-through; }
+    .cal .dots { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -209,6 +249,20 @@
     </div>
   </section>
 
+  <!-- ═══ КАЛЕНДАРЬ ═══ -->
+  <section id="tab-cal" hidden>
+    <div class="card">
+      <div class="calhead">
+        <button class="btn soft" onclick="calMove(-1)" aria-label="Өмнөх сар">‹</button>
+        <b id="calLbl"></b>
+        <button class="btn soft" onclick="calMove(1)" aria-label="Дараагийн сар">›</button>
+      </div>
+      <div class="cal" id="cal"></div>
+      <p class="muted" style="margin:8px 0 0;font-size:12px">● хийх ажил (улаан = хугацаа хэтэрсэн, ногоон = дууссан) · 📝 тайлангийн бичлэг</p>
+    </div>
+    <div class="card" id="calDay"></div>
+  </section>
+
   <!-- ═══ ТУСЛАХ ═══ -->
   <section id="tab-ai" hidden>
     <div id="chat"></div>
@@ -272,6 +326,7 @@
 <nav><div class="in">
   <button data-tab="tasks" class="on"><span>✅</span>Ажлууд</button>
   <button data-tab="log"><span>📝</span>Тайлан</button>
+  <button data-tab="cal"><span>📅</span>Календарь</button>
   <button data-tab="act"><span>📄</span>Акт</button>
   <button data-tab="ai"><span>🎤</span>Туслах</button>
 </div></nav>
@@ -333,17 +388,17 @@ async function logout() {
 }
 
 // ── Табууд ──
-const titles = { log: '📝 Тайлан', tasks: '✅ Ажлууд', act: '📄 Акт', ai: '🎤 Туслах' };
+const titles = { log: '📝 Тайлан', tasks: '✅ Ажлууд', cal: '📅 Календарь', act: '📄 Акт', ai: '🎤 Туслах' };
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.tab));
 let CUR = 'tasks';
 const scope = seg('scope', () => show(CUR));   // 👤 Миний / 👥 Баг — Ажлууд, Тайлан хоёрт
 function show(tab) {
   CUR = tab;
-  $('#scope').hidden = !ME.login || !['log', 'tasks'].includes(tab);
+  $('#scope').hidden = !ME.login || !['log', 'tasks', 'cal'].includes(tab);
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  ['log', 'tasks', 'act', 'ai'].forEach(t => $('#tab-' + t).hidden = t !== tab);
+  ['log', 'tasks', 'cal', 'act', 'ai'].forEach(t => $('#tab-' + t).hidden = t !== tab);
   $('#title').textContent = titles[tab];
-  ({ log: loadLog, tasks: loadTasks, act: searchActs, ai: drawChat })[tab]();
+  ({ log: loadLog, tasks: loadTasks, cal: loadCal, act: searchActs, ai: drawChat })[tab]();
   scrollTo(0, tab === 'ai' ? document.body.scrollHeight : 0);
 }
 
@@ -698,6 +753,50 @@ async function finish(id, btn) {
   catch (e) { PEND.delete(id); row.classList.remove('done', 'bye'); btn.textContent = ''; btn.disabled = false; return alert(e.message); }
   await loadTasks(); PEND.delete(id);
 }
+
+// ── 📅 Календарь: сар бүрээр — дуусах хугацаатай ажлууд + тайлангийн бичлэгүүд ──
+let CALM = new Date(), CALSEL = ymd(new Date()), CALT = [], CALL = [];
+const WDS = ['Да', 'Мя', 'Лх', 'Пү', 'Ба', 'Бя', 'Ня'];
+function calMove(n) { CALM = new Date(CALM.getFullYear(), CALM.getMonth() + n, 1); loadCal(); }
+async function loadCal() {
+  const y = CALM.getFullYear(), m = CALM.getMonth();
+  const first = new Date(y, m, 1), start = new Date(y, m, 1 - (first.getDay() + 6) % 7);   // Даваагаас эхэлнэ
+  const days = [...Array((first.getDay() + 6) % 7 + new Date(y, m + 1, 0).getDate() > 35 ? 42 : 35)].map((_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+  $('#calLbl').textContent = `${y} оны ${m + 1}-р сар`;
+  try {
+    const team = scope() === 'team';
+    const [tasks, log] = await Promise.all([
+      api('/api/tasks').then(r => r.json()),
+      api(`/api/log?from=${ymd(days[0])}&to=${ymd(days.at(-1))}&scope=${scope()}`).then(r => r.json())]);
+    CALT = tasks.filter(t => t.due && (t.team === '1') === team); CALL = log;
+  } catch (e) { $('#cal').innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  const today = ymd(new Date());
+  const cls = t => t.status === 'Хийсэн' ? 'done' : t.due < today ? 'late' : '';
+  $('#cal').innerHTML = WDS.map(w => `<div class="wd">${w}</div>`).join('') + days.map(d => {
+    const k = ymd(d), ts = CALT.filter(t => t.due === k), n = CALL.filter(e => e.date === k).length;
+    return `<div class="d${d.getMonth() !== m ? ' out' : ''}${k === today ? ' today' : ''}${k === CALSEL ? ' sel' : ''}" onclick="calPick('${k}')">
+      <div class="n">${d.getDate()}</div>
+      ${ts.map(t => `<div class="ti ${cls(t)}">${t.urgent ? '🔥' : ''}${esc(t.text)}</div>`).join('')}
+      <div class="dots">${ts.map(t => `<i class="dot ${cls(t)}"></i>`).join('')}</div>
+      ${n ? `<div class="lc">📝 ${n}</div>` : ''}</div>`;
+  }).join('');
+  calDay();
+}
+function calPick(k) {
+  CALSEL = k;
+  document.querySelectorAll('#cal .d').forEach(el => el.classList.toggle('sel', el.getAttribute('onclick').includes(k)));
+  calDay();
+}
+function calDay() {
+  const ts = CALT.filter(t => t.due === CALSEL), es = CALL.filter(e => e.date === CALSEL);
+  $('#calDay').innerHTML = `<h2>${esc(day_label(CALSEL))}</h2>` +
+    (ts.length ? '<p class="muted" style="margin:0 0 4px">Дуусах ажлууд</p>' + ts.map(t =>
+      `<div class="task${t.status === 'Хийсэн' ? ' done' : ''}"><div class="t" style="flex:1">${t.urgent ? '🔥 ' : ''}${t.tag ? `<span class="tag">${esc(t.tag)}</span>` : ''}${esc(t.text)}${scope() === 'team' ? `<span class="note"> · ${esc(nameOf(t.owner))}</span>` : ''}</div></div>`).join('') : '') +
+    (es.length ? '<p class="muted" style="margin:10px 0 4px">Тайлан</p>' + es.map(e =>
+      `<div class="entry${isFin(e) ? ' fin' : ''}"><time>${esc(e.time)}</time>${by(e)}${e.tag ? `<span class="tag">${esc(e.tag)}</span>` : ''}${esc(e.text)}</div>`).join('') : '') +
+    (ts.length || es.length ? '' : '<p class="muted">Энэ өдөр юу ч алга.</p>');
+}
+const day_label = k => { const d = new Date(k + 'T00:00'); return `${k} · ${['Ням', 'Даваа', 'Мягмар', 'Лхагва', 'Пүрэв', 'Баасан', 'Бямба'][d.getDay()]}`; };
 
 // ── Акт ──
 const files = new DataTransfer();
