@@ -382,8 +382,12 @@ async def tasks_post(request):
 async def tasks_done(request):
     d = await request.json()
     await _check(request, d.get("id", ""))
-    text = await db(request.app["sheets"].finish_task,
-                    d.get("id", ""), (d.get("note") or "").strip(), request["me"])
+    s, tid = request.app["sheets"], d.get("id", "")
+    if d.get("subs"):   # main-ийг хаахад дуусаагүй дэд ажлуудыг хамт хаана
+        for t in await db(s.get_tasks):
+            if t["parent"] == tid and t["status"] != "Хийсэн":
+                await db(s.finish_task, t["id"], "", request["me"])
+    text = await db(s.finish_task, tid, (d.get("note") or "").strip(), request["me"])
     if text is None:
         return web.json_response({"error": "Ажил олдсонгүй"}, status=404)
     return web.json_response({"ok": True})

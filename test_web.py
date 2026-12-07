@@ -174,6 +174,7 @@ async def main():
     except ValueError:
         pass
     await whisper_api()
+    await finish_subs()
     await multi_user()
     print("ok — test_act.pdf, test_report.pdf")
 
@@ -241,6 +242,19 @@ async def multi_user():
         pass
     web.CLIENT_ID = ""
 
+
+
+async def finish_subs():
+    """Main-ийг subs=true-тэй хаахад дуусаагүй sub-ууд хамт хаагдана; subs-гүй бол үлдэнэ."""
+    web.PIN = ""
+    s = MemSheets()
+    m1, m2 = s.add_task("M1"), s.add_task("M2")
+    a, b, c_ = s.add_task("a", m1), s.add_task("b", m1), s.add_task("c", m2)
+    async with TestClient(TestServer(web.make_app(s))) as c:
+        assert (await c.post("/api/tasks/done", json={"id": m1, "subs": True})).status == 200
+        assert (await c.post("/api/tasks/done", json={"id": m2})).status == 200
+    st = {t["id"]: t["status"] for t in s.get_tasks()}
+    assert [st[x] == "Хийсэн" for x in (m1, a, b, m2, c_)] == [True, True, True, True, False]
 
 
 async def whisper_api():

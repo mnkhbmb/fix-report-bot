@@ -688,11 +688,13 @@ async function addNote(id, btn) {
 }
 const PEND = new Set();
 async function finish(id, btn) {
+  const open = Object.values(BYID).filter(t => t.parent === id && t.status !== 'Хийсэн');
+  const subs = open.length > 0 && confirm(`${open.length} дэд ажил дуусаагүй байна:\n• ${open.map(t => t.text).join('\n• ')}\n\nТэдгээрийг хамт дуусгах уу?`);
   const note = prompt('Юу хийж дуусгасан бэ? (заавал биш)');
   if (note === null) return;
   const row = btn.closest('.task');   // шууд ✓ + алга болох animation, хадгалалт ард нь явна
   row.classList.add('done', 'bye'); btn.textContent = '✓'; btn.disabled = true; PEND.add(id);
-  try { await postJSON('/api/tasks/done', { id, note }); }
+  try { await postJSON('/api/tasks/done', { id, note, subs }); }
   catch (e) { PEND.delete(id); row.classList.remove('done', 'bye'); btn.textContent = ''; btn.disabled = false; return alert(e.message); }
   await loadTasks(); PEND.delete(id);
 }
