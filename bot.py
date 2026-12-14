@@ -15,6 +15,8 @@ import re
 import time
 from dotenv import load_dotenv
 from sheets import SheetsClient, db
+import asyncio
+import vtms
 
 # Локал дээр .env-ийг автоматаар олж уншина; Railway дээр жинхэнэ env var ашиглана.
 load_dotenv()
@@ -494,6 +496,42 @@ class HaaltModal(ui.Modal, title="🧮 Ээлжийн хаалт"):
         embed.set_footer(text=f"Бүртгэсэн: {interaction.user}")
 
         await interaction.followup.send(embed=embed)
+        # Тулгалтыг админд биш, удирдлагын тусдаа сувагт илгээнэ
+        try:
+            await send_tulgalt(self.branch, self.shift, result, interaction.user)
+        except Exception as e:
+            print("tulgalt error:", e)
+
+
+TULGALT_CHANNEL_ID = _int_env("TULGALT_CHANNEL_ID")   # удирдлагын суваг; хоосон бол тулгалт хийхгүй
+TULGALT_TOLERANCE = 1000   # ₮ — үүнээс бага зөрүүг таарсан гэж үзнэ
+
+
+async def send_tulgalt(branch: str, shift: str, h: dict, user):
+    if not TULGALT_CHANNEL_ID or branch.lower() not in vtms.BRANCH_MAP:
+        return   # VTMS-гүй салбар (жш түмэн) — тулгах юм алга
+    channel = client.get_channel(TULGALT_CHANNEL_ID)
+    if channel is None:
+        return
+    r = await asyncio.to_thread(vtms.find_report, branch)   # Sheets LOCK-гүй — Mongo тусдаа
+    haalt_total = h["cash"] + h["kart"] + h["qpay"]
+    title = f"{SHIFT_EMOJI.get(shift, '🕘')} {h['date']} — {shift} · {branch} · {h['worker']}"
+    lines = [f"**Haalt (Discord)** — Бэлэн `{h['cash']:,}` · Карт `{h['kart']:,}` · QPay `{h['qpay']:,}`"
+             f" = `{haalt_total:,}₮` · Зардал `{h['zardal']:,}₮`"]
+    if r is None:
+        color = 0xE67E22
+        lines.append(f"⚠ VTMS-д сүүлийн {vtms.WINDOW_HOURS} цагт ээлж хаагдаагүй — админ VTMS дээр ээлж солиогүй байж магадгүй")
+    else:
+        diff = haalt_total - r["total"]
+        ok = abs(diff) < TULGALT_TOLERANCE
+        color = 0x2ECC71 if ok else 0xE74C3C
+        lines.append(f"**VTMS систем** — `{r['total']:,}₮` · Зарлага `{r['expense']:,}₮`  ({r['startedAt']} → {r['createdAt']})")
+        lines.append(f"**VTMS-д бөглөсөн** — Бэлэн `{r['admin_cash']:,}` · QPay `{r['admin_qpay']:,}` · Карт `{r['admin_card']:,}`")
+        lines.append("━━━━━━━━━━━━━━━━━")
+        lines.append(f"**Зөрүү (Haalt − VTMS)** — `{diff:+,}₮` {'✅' if ok else '❗'}")
+    embed = discord.Embed(title=title, description="\n".join(lines), color=color)
+    embed.set_footer(text=f"Бүртгэсэн: {user}")
+    await channel.send(embed=embed)
 
 
 @client.tree.command(name="haalt", description="Ээлжийн хаалт / тооцоо бүртгэх (form гарч ирнэ)")
