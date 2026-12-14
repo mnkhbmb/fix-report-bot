@@ -16,6 +16,7 @@ import time
 from dotenv import load_dotenv
 from sheets import SheetsClient, db
 import asyncio
+from datetime import datetime
 import vtms
 
 # Локал дээр .env-ийг автоматаар олж уншина; Railway дээр жинхэнэ env var ашиглана.
@@ -507,20 +508,14 @@ TULGALT_CHANNEL_ID = _int_env("TULGALT_CHANNEL_ID")   # удирдлагын с�
 TULGALT_TOLERANCE = 1000   # ₮ — үүнээс бага зөрүүг таарсан гэж үзнэ
 
 
-async def send_tulgalt(branch: str, shift: str, h: dict, user):
-    if not TULGALT_CHANNEL_ID or branch.lower() not in vtms.BRANCH_MAP:
-        return   # VTMS-гүй салбар (жш түмэн) — тулгах юм алга
-    channel = client.get_channel(TULGALT_CHANNEL_ID)
-    if channel is None:
-        return
-    r = await asyncio.to_thread(vtms.find_report, branch)   # Sheets LOCK-гүй — Mongo тусдаа
+def tulgalt_embed(branch: str, shift: str, h: dict, r, hours: int, footer: str):
     haalt_total = h["cash"] + h["kart"] + h["qpay"]
     title = f"{SHIFT_EMOJI.get(shift, '🕘')} {h['date']} — {shift} · {branch} · {h['worker']}"
     lines = [f"**Haalt (Discord)** — Бэлэн `{h['cash']:,}` · Карт `{h['kart']:,}` · QPay `{h['qpay']:,}`"
              f" = `{haalt_total:,}₮` · Зардал `{h['zardal']:,}₮`"]
     if r is None:
         color = 0xE67E22
-        lines.append(f"⚠ VTMS-д сүүлийн {vtms.WINDOW_HOURS} цагт ээлж хаагдаагүй — админ VTMS дээр ээлж солиогүй байж магадгүй")
+        lines.append(f"⚠ VTMS-д сүүлийн {hours} цагт ээлж хаагдаагүй — админ VTMS дээр ээлж солиогүй байж магадгүй")
     else:
         diff = haalt_total - r["total"]
         ok = abs(diff) < TULGALT_TOLERANCE
@@ -530,8 +525,44 @@ async def send_tulgalt(branch: str, shift: str, h: dict, user):
         lines.append("━━━━━━━━━━━━━━━━━")
         lines.append(f"**Зөрүү (Haalt − VTMS)** — `{diff:+,}₮` {'✅' if ok else '❗'}")
     embed = discord.Embed(title=title, description="\n".join(lines), color=color)
-    embed.set_footer(text=f"Бүртгэсэн: {user}")
-    await channel.send(embed=embed)
+    embed.set_footer(text=footer)
+    return embed
+
+
+async def send_tulgalt(branch: str, shift: str, h: dict, user):
+    if not TULGALT_CHANNEL_ID or branch.lower() not in vtms.BRANCH_MAP:
+        return   # VTMS-гүй салбар (жш түмэн) — тулгах юм алга
+    channel = client.get_channel(TULGALT_CHANNEL_ID)
+    if channel is None:
+        return
+    r = await asyncio.to_thread(vtms.find_report, branch)   # Sheets LOCK-гүй — Mongo тусдаа
+    await channel.send(embed=tulgalt_embed(branch, shift, h, r, vtms.WINDOW_HOURS, f"Бүртгэсэн: {user}"))
+
+
+@client.tree.command(name="tulgalt", description="Өнөөдрийн haalt-ыг VTMS-ийн ээлжтэй дахин тулгах (удирдлагын суваг)")
+@app_commands.describe(salbar="Сувгийн нэр (жш 4-муис)", eelj="Ээлж",
+                       tsag="VTMS-ийн ээлжийг хэдэн цагийн дотроос хайх (default 24)")
+@app_commands.choices(eelj=[
+    app_commands.Choice(name="🌅 Өглөө", value="Өглөө"),
+    app_commands.Choice(name="🌙 Орой", value="Орой"),
+    app_commands.Choice(name="🌗 Бүтэн гараа", value="Бүтэн гараа"),
+])
+async def tulgalt_cmd(interaction: discord.Interaction, salbar: str,
+                      eelj: app_commands.Choice[str], tsag: int = 24):
+    if not TULGALT_CHANNEL_ID or interaction.channel_id != TULGALT_CHANNEL_ID:
+        return await interaction.response.send_message(
+            "❌ `/tulgalt`-ыг зөвхөн удирдлагын тулгалтын сувагт ашиглана.", ephemeral=True)
+    salbar = salbar.strip().lower()
+    if salbar not in vtms.BRANCH_MAP:
+        return await interaction.response.send_message(
+            f"❌ `{salbar}` VTMS-тэй холбогдоогүй. Боломжтой: {', '.join(vtms.BRANCH_MAP)}", ephemeral=True)
+    await interaction.response.defer()
+    now = datetime.now()
+    h = await db(client.sheets.get_haalt, salbar, eelj.value, f"{now.year}.{now.month}.{now.day}")
+    if h is None:
+        return await interaction.followup.send(f"⚠ `{salbar}` — өнөөдрийн {eelj.value} ээлжийн haalt бүртгэгдээгүй.")
+    r = await asyncio.to_thread(vtms.find_report, salbar, None, tsag)
+    await interaction.followup.send(embed=tulgalt_embed(salbar, eelj.value, h, r, tsag, f"Гараар шалгасан: {interaction.user}"))
 
 
 @client.tree.command(name="haalt", description="Ээлжийн хаалт / тооцоо бүртгэх (form гарч ирнэ)")

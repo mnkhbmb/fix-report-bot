@@ -30,13 +30,13 @@ def _db():
     return _client.get_default_database()
 
 
-def find_report(channel_name: str, now: datetime = None):
-    """Тухайн салбарын сүүлийн WINDOW_HOURS цагт хаагдсан VTMS ээлжийн тайлан (dict) эсвэл None."""
+def find_report(channel_name: str, now: datetime = None, hours: int = WINDOW_HOURS):
+    """Тухайн салбарын сүүлийн `hours` цагт хаагдсан VTMS ээлжийн тайлан (dict) эсвэл None."""
     branch_id = BRANCH_MAP.get((channel_name or "").lower())
     if not branch_id or not os.environ.get("MONGODB_URI"):
         return None
     now = now or datetime.now()   # sheets.py TZ-ийг ULAT-8 болгосон — createdAt мөн UB цагаар
-    since = (now - timedelta(hours=WINDOW_HOURS)).strftime("%Y-%m-%d %H:%M:%S")
+    since = (now - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
     until = now.strftime("%Y-%m-%d %H:%M:%S")
     try:
         r = _db().reports.find_one(

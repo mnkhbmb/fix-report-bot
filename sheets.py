@@ -784,6 +784,21 @@ class SheetsClient:
                 return i
         return None
 
+    def get_haalt(self, branch: str, shift: str, date_str: str):
+        """/tulgalt-д: тухайн өдөр/ээлжийн бүртгэсэн haalt (add_haalt-ийн буцаадагтай ижил хэлбэр) эсвэл None."""
+        tab = f"{TOO_PREFIX}{branch}"
+        try:
+            rows = self._get_rows(tab, REPORT_SHEET_ID)
+        except Exception:
+            return None   # tab алга
+        n = self._find_haalt_row(rows, shift, date_str)
+        r = (rows[n - 1] + [""] * 9)[:9] if n else None
+        if not r or not r[1]:   # мөр бий ч бөглөөгүй
+            return None
+        num = lambda v: int(re.sub(r"[^\d-]", "", v) or 0)
+        return {"date": r[0], "worker": r[1], "cash": num(r[2]), "zardal": num(r[3]),
+                "qpay": num(r[5]), "kart": num(r[6])}
+
     def add_haalt(self, branch: str, shift: str, worker: str,
                   cash: int, zardal: int, qpay: int, kart: int,
                   notes: str, reported_by: str) -> dict:
