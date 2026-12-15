@@ -16,7 +16,8 @@ import time
 from dotenv import load_dotenv
 from sheets import SheetsClient, db
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta, timezone, time as dtime
+from discord.ext import tasks
 import vtms
 
 # Локал дээр .env-ийг автоматаар олж уншина; Railway дээр жинхэнэ env var ашиглана.
@@ -38,7 +39,7 @@ REPAIR_CHANNELS = {
 
 # Зөвхөн эдгээр салбарын сувгуудад л "/haalt ашигла" гэж сануулна (allow-list).
 # .env-д HAALT_CHANNELS-ээр өөрчилж болно (таслалаар). Хоосон бол доорх default.
-_DEFAULT_HAALT_CHANNELS = "түмэн,4-муис,3-энхтайваны-төв-ордон,4-ps,9-суис,10-цирк"
+_DEFAULT_HAALT_CHANNELS = "түмэн,4-муис,3-энхтайваны-төв-ордон,4-ps,5-paradise,9-суис,10-цирк"
 HAALT_CHANNELS = {
     c.strip().lower()
     for c in os.environ.get("HAALT_CHANNELS", _DEFAULT_HAALT_CHANNELS).split(",")
@@ -87,6 +88,7 @@ class RepairBot(discord.Client):
     async def setup_hook(self):
         from web import start_web
         await start_web(self.sheets, bot=self)
+        daily_report.start()
 
 
 client = RepairBot()
@@ -537,6 +539,35 @@ async def send_tulgalt(branch: str, shift: str, h: dict, user):
         return
     r = await asyncio.to_thread(vtms.find_report, branch)   # Sheets LOCK-гүй — Mongo тусдаа
     await channel.send(embed=tulgalt_embed(branch, shift, h, r, vtms.WINDOW_HOURS, f"Бүртгэсэн: {user}"))
+
+
+UB = timezone(timedelta(hours=8))
+
+
+@tasks.loop(time=dtime(9, 0, tzinfo=UB))
+async def daily_report():
+    """Өдөр бүр 09:00: өчигдрийн 09:00 → өнөөдрийн 09:00 хооронд VTMS-ийн системийн орлого (салбар бүрээр)."""
+    await client.wait_until_ready()
+    channel = client.get_channel(TULGALT_CHANNEL_ID) if TULGALT_CHANNEL_ID else None
+    if channel is None:
+        return
+    now = datetime.now(UB).replace(tzinfo=None)
+    until = now.replace(hour=9, minute=0, second=0, microsecond=0)
+    since = until - timedelta(days=1)
+    f = "%Y-%m-%d %H:%M:%S"
+    rows = await asyncio.to_thread(vtms.daily_totals, since.strftime(f), until.strftime(f))
+    if rows is None:
+        return await channel.send("⚠ 09:00 тайлан: VTMS-ээс уншиж чадсангүй (Console-ийг харна уу)")
+    lines, tot = [], {"total": 0, "expense": 0}
+    for r in rows:
+        tot["total"] += r["total"]; tot["expense"] += r["expense"]
+        lines.append(f"**{r['name']}** — `{r['total']:,}₮` · зарлага `{r['expense']:,}₮` · {r['shifts']} ээлж"
+                     + ("" if r["shifts"] else " ⚠"))
+    lines.append("━━━━━━━━━━━━━━━━━")
+    lines.append(f"**Нийт** — `{tot['total']:,}₮` · зарлага `{tot['expense']:,}₮`")
+    embed = discord.Embed(title=f"📊 VTMS системийн орлого — {since:%m/%d %H:%M} → {until:%m/%d %H:%M}",
+                          description="\n".join(lines), color=0x3498DB)
+    await channel.send(embed=embed)
 
 
 @client.tree.command(name="tulgalt", description="Өнөөдрийн haalt-ыг VTMS-ийн ээлжтэй дахин тулгах (удирдлагын суваг)")

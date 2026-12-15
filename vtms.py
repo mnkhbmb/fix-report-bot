@@ -58,3 +58,26 @@ def find_report(channel_name: str, now: datetime = None, hours: int = WINDOW_HOU
         "admin_qpay": int(a.get("qPay") or 0),
         "admin_card": int(a.get("card") or 0),
     }
+
+
+def daily_totals(since: str, until: str):
+    """09:00 тайлан: салбар бүрийн [since, until) хооронд хаагдсан ээлжүүдийн нийлбэр. Алдаа → None."""
+    if not BRANCH_MAP or not os.environ.get("MONGODB_URI"):
+        return None
+    out = []
+    try:
+        for name, bid in BRANCH_MAP.items():
+            t = {"name": name, "shifts": 0, "total": 0, "expense": 0, "cash": 0, "qpay": 0, "card": 0}
+            for r in _db().reports.find({"branchId": ObjectId(bid), "createdAt": {"$gte": since, "$lt": until}}):
+                a = r.get("adminReport") or {}
+                t["shifts"] += 1
+                t["total"] += int(r.get("totalMoney") or 0)
+                t["expense"] += int(r.get("totalExpense") or 0)
+                t["cash"] += int(a.get("cash") or 0)
+                t["qpay"] += int(a.get("qPay") or 0)
+                t["card"] += int(a.get("card") or 0)
+            out.append(t)
+    except Exception as e:
+        print("vtms.daily_totals error:", e)
+        return None
+    return out
