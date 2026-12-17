@@ -519,10 +519,11 @@ def tulgalt_embed(branch: str, shift: str, h: dict, r, hours: int, footer: str):
         color = 0xE67E22
         lines.append(f"⚠ VTMS-д сүүлийн {hours} цагт ээлж хаагдаагүй — админ VTMS дээр ээлж солиогүй байж магадгүй")
     else:
-        diff = haalt_total - r["total"]
+        net = r["total"] - r["expense"]   # haalt-ын бэлэн/карт нь зарлага хассаны дараах мөнгө
+        diff = haalt_total - net
         ok = abs(diff) < TULGALT_TOLERANCE
         color = 0x2ECC71 if ok else 0xE74C3C
-        lines.append(f"**VTMS систем** — `{r['total']:,}₮` · Зарлага `{r['expense']:,}₮`  ({r['startedAt']} → {r['createdAt']})")
+        lines.append(f"**VTMS систем** — `{r['total']:,}₮` − Зарлага `{r['expense']:,}₮` = **`{net:,}₮`**  ({r['startedAt']} → {r['createdAt']})")
         lines.append(f"**VTMS-д бөглөсөн** — Бэлэн `{r['admin_cash']:,}` · QPay `{r['admin_qpay']:,}` · Карт `{r['admin_card']:,}`")
         lines.append("━━━━━━━━━━━━━━━━━")
         lines.append(f"**Зөрүү (Haalt − VTMS)** — `{diff:+,}₮` {'✅' if ok else '❗'}")
