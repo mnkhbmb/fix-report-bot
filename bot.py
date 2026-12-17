@@ -572,6 +572,11 @@ async def daily_report():
     await channel.send(embed=embed)
 
 
+async def _salbar_ac(interaction: discord.Interaction, current: str):
+    # HAALT_BRANCH_MAP-аас жагсаалт — env-д нэмэхэд л гарч ирнэ
+    return [app_commands.Choice(name=s, value=s) for s in vtms.BRANCH_MAP if current.lower() in s][:25]
+
+
 @client.tree.command(name="tulgalt", description="Өнөөдрийн haalt-ыг VTMS-ийн ээлжтэй дахин тулгах (удирдлагын суваг)")
 @app_commands.describe(salbar="Сувгийн нэр (жш 4-муис)", eelj="Ээлж",
                        tsag="VTMS-ийн ээлжийг хэдэн цагийн дотроос хайх (default 24)")
@@ -580,6 +585,7 @@ async def daily_report():
     app_commands.Choice(name="🌙 Орой", value="Орой"),
     app_commands.Choice(name="🌗 Бүтэн гараа", value="Бүтэн гараа"),
 ])
+@app_commands.autocomplete(salbar=_salbar_ac)
 async def tulgalt_cmd(interaction: discord.Interaction, salbar: str,
                       eelj: app_commands.Choice[str], tsag: int = 24):
     if not TULGALT_CHANNEL_ID or interaction.channel_id != TULGALT_CHANNEL_ID:
