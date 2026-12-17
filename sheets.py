@@ -780,7 +780,8 @@ class SheetsClient:
             c = (r[0].strip() if r else "")
             if c in SHIFTS:
                 current = c
-            elif current == shift and c == date_str:
+            # J баганад ээлж бичигдсэн (доор нэмэгдсэн) мөр бол блокоос үл хамаарна
+            elif c == date_str and (r[9].strip() if len(r) > 9 and r[9].strip() else current) == shift:
                 return i
         return None
 
@@ -829,7 +830,8 @@ class SheetsClient:
         if row_num:
             self._update_row(tab, row_num, values, REPORT_SHEET_ID)
         else:
-            self._append_row(tab, values, REPORT_SHEET_ID)
+            # ponytail: сар солигдоход блок үүсдэггүй → доор нэмнэ; J баганад ээлжийг тэмдэглэнэ (get_haalt хайна)
+            self._append_row(tab, values + [shift], REPORT_SHEET_ID)
 
         return {
             "date":      today,
