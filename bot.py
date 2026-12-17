@@ -532,10 +532,12 @@ def tulgalt_embed(branch: str, shift: str, h: dict, r, hours: int, footer: str):
 
 
 async def send_tulgalt(branch: str, shift: str, h: dict, user):
-    if not TULGALT_CHANNEL_ID or branch.lower() not in vtms.BRANCH_MAP:
-        return   # VTMS-гүй салбар (жш түмэн) — тулгах юм алга
-    channel = client.get_channel(TULGALT_CHANNEL_ID)
+    channel = client.get_channel(TULGALT_CHANNEL_ID) if TULGALT_CHANNEL_ID else None
     if channel is None:
+        return print("tulgalt: TULGALT_CHANNEL_ID хоосон эсвэл суваг олдсонгүй")
+    if branch.lower() not in vtms.BRANCH_MAP:
+        if branch.lower() != "түмэн":   # ponytail: VTMS-гүй салбар; өөр нэмэгдвэл энд
+            await channel.send(f"⚠ `{branch}` суваг HAALT_BRANCH_MAP-д алга (байгаа: {', '.join(vtms.BRANCH_MAP) or 'хоосон'}) — тулгалт алгаслаа")
         return
     r = await asyncio.to_thread(vtms.find_report, branch)   # Sheets LOCK-гүй — Mongo тусдаа
     await channel.send(embed=tulgalt_embed(branch, shift, h, r, vtms.WINDOW_HOURS, f"Бүртгэсэн: {user}"))
