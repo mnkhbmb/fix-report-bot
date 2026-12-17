@@ -596,10 +596,17 @@ async def tulgalt_cmd(interaction: discord.Interaction, salbar: str,
         return await interaction.response.send_message(
             f"❌ `{salbar}` VTMS-тэй холбогдоогүй. Боломжтой: {', '.join(vtms.BRANCH_MAP)}", ephemeral=True)
     await interaction.response.defer()
-    now = datetime.now()
-    h = await db(client.sheets.get_haalt, salbar, eelj.value, f"{now.year}.{now.month}.{now.day}")
+    # ponytail: өнөөдөр, олдохгүй бол өчигдөр (шөнийн ээлж өдрийн заагаар гарна)
+    days = [datetime.now() - timedelta(days=d) for d in (0, 1)]
+    dates = [f"{d.year}.{d.month}.{d.day}" for d in days]
+    h = None
+    for ds in dates:
+        h = await db(client.sheets.get_haalt, salbar, eelj.value, ds)
+        if h:
+            break
     if h is None:
-        return await interaction.followup.send(f"⚠ `{salbar}` — өнөөдрийн {eelj.value} ээлжийн haalt бүртгэгдээгүй.")
+        return await interaction.followup.send(
+            f"⚠ `Тооцоо-{salbar}` tab-д {eelj.value} ээлжийн {' / '.join(dates)} мөр хоосон эсвэл олдсонгүй.")
     r = await asyncio.to_thread(vtms.find_report, salbar, None, tsag)
     await interaction.followup.send(embed=tulgalt_embed(salbar, eelj.value, h, r, tsag, f"Гараар шалгасан: {interaction.user}"))
 

@@ -789,7 +789,8 @@ class SheetsClient:
         tab = f"{TOO_PREFIX}{branch}"
         try:
             rows = self._get_rows(tab, REPORT_SHEET_ID)
-        except Exception:
+        except Exception as e:
+            print(f"get_haalt: '{tab}' уншиж чадсангүй: {e}")
             return None   # tab алга
         n = self._find_haalt_row(rows, shift, date_str)
         r = (rows[n - 1] + [""] * 9)[:9] if n else None
