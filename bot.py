@@ -524,6 +524,11 @@ def tulgalt_embed(branch: str, shift: str, h: dict, r, hours: int, footer: str):
         ok = abs(diff) < TULGALT_TOLERANCE
         color = 0x2ECC71 if ok else 0xE74C3C
         lines.append(f"**VTMS систем** — `{r['total']:,}₮` − Зарлага `{r['expense']:,}₮` = **`{net:,}₮`**  ({r['startedAt']} → {r['createdAt']})")
+        d = r.get("deposits") or {}
+        if d:
+            names = {"qpay": "QPay", "transfer": "Шилжүүлэг", "card": "Карт", "cash": "Бэлэн"}
+            parts = [f"{names.get(k, k)} `{v:,}`" for k, v in sorted(d.items(), key=lambda kv: kv[0] != "qpay")]
+            lines.append(f"**Цэнэглэлт** — " + " · ".join(parts) + f" = `{sum(d.values()):,}₮`")
         lines.append(f"**VTMS-д бөглөсөн** — Бэлэн `{r['admin_cash']:,}` · QPay `{r['admin_qpay']:,}` · Карт `{r['admin_card']:,}`")
         lines.append("━━━━━━━━━━━━━━━━━")
         lines.append(f"**Зөрүү (Haalt − VTMS)** — `{diff:+,}₮` {'✅' if ok else '❗'}")

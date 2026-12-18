@@ -49,9 +49,23 @@ def find_report(channel_name: str, now: datetime = None, hours: int = WINDOW_HOU
     if not r:
         return None
     a = r.get("adminReport") or {}
+    # startedAt = өмнөх тайлангийн _id (string) → түүний createdAt-аас хойших цэнэглэлтийг төрлөөр нь
+    start, deposits = r.get("startedAt", ""), {}
+    try:
+        prev = _db().reports.find_one({"_id": ObjectId(start)}) if ObjectId.is_valid(start) else None
+        start = prev["createdAt"] if prev else start
+        for m in _db().memberbalances.find({"branchId": ObjectId(branch_id),
+                                            "createdAt": {"$gt": start, "$lte": r.get("createdAt", "")}}):
+            pm = m.get("paymentMethod")
+            t = (pm[0] if isinstance(pm, list) and pm else pm) or {}
+            t = t.get("type") if isinstance(t, dict) else t
+            deposits[t or "?"] = deposits.get(t or "?", 0) + int(m.get("amount") or 0)
+    except Exception as e:
+        print("vtms deposits error:", e)
     return {
+        "deposits":  deposits,
         "createdAt": r.get("createdAt", ""),
-        "startedAt": r.get("startedAt", ""),
+        "startedAt": start,
         "total":     int(r.get("totalMoney") or 0),
         "expense":   int(r.get("totalExpense") or 0),
         "admin_cash": int(a.get("cash") or 0),
