@@ -27,7 +27,7 @@ import calendar
 import time
 import asyncio
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 
 # Railway UTC-ээр явдаг — Монголын цаг (UTC+8, зуны цаггүй). POSIX TZ тул tzdata хэрэггүй.
 if hasattr(time, "tzset"):   # ponytail: Windows-д tzset алга, тэнд локал цаг аль хэдийн зөв
@@ -108,6 +108,19 @@ TOO_HEADERS = [
 SHIFTS = ["Өглөө", "Орой", "Бүтэн гараа"]
 AGU_HEADERS = ["Зүйл", "Тоо", "Сүүлд шинэчилсэн", "Тэмдэглэл"]
 SWAP_HEADERS = ["Огноо", "Салбар", "Зүйл", "Тоо", "Шалтгаан", "Бүртгэсэн"]
+
+# ── Менежерийн ажил: ирц, тооллого, checklist ──
+# Sheet 1 (IRTS_SHEET_ID): ирц + тооцоо, сар бүр шинэ таб.  Sheet 2 (TOOLLOGO_SHEET_ID): тооллого + checklist.
+IRTS_SHEET_ID = os.environ.get("IRTS_SHEET_ID") or REPORT_SHEET_ID
+TOOLLOGO_SHEET_ID = os.environ.get("TOOLLOGO_SHEET_ID") or REPORT_SHEET_ID
+IRTS_TAB = "Ирц {}"                     # {} = YYYY-MM
+IRTS_HEADERS = ["Ирсэн", "Явсан", "Салбар", "Хэн", "Цаг"]   # нэг мөр = нэг ирэлт
+COUNT_TAB = "Тооллого {}"
+COUNT_HEADERS = ["Огноо", "Салбар", "Зүйл", "Бүртгэлд", "Тоолсон", "Зөрүү", "Хэн"]
+TAB_CHECK = "Checklist"                 # удирдлага ажлуудаа энд бичнэ (сар солигдохгүй)
+CHECK_HEADERS = ["Ажил", "Салбар"]      # Салбар хоосон = бүх салбар
+CHECK_LOG_TAB = "Checklist {}"
+CHECK_LOG_HEADERS = ["Огноо", "Салбар", "Хэн", "Хийсэн", "Хийгээгүй"]
 
 # Repairs баганы индекс
 R_ID, R_SHP, R_BRANCH, R_ITEM, R_QTY, R_BY, R_DATE, R_STATUS = range(8)
@@ -584,6 +597,88 @@ class SheetsClient:
             "reason":  reason,
             "remaining": adj["new_qty"]
         }
+
+    # ── Ирц (сар бүр "Ирц YYYY-MM") ───────────────────────────────────────────
+
+    def _month_tab(self, fmt: str, headers: list, sheet_id: str, month: str = "") -> str:
+        tab = fmt.format(month or _now()[:7])
+        self._ensure_tab(tab, headers, sheet_id)
+        return tab
+
+    def _open_irts(self, who: str):
+        """Тухайн хүний явсан цаггүй сүүлийн мөр — энэ сар, эсвэл өмнөх сар (сарын заагийн шөнө)."""
+        this = datetime.strptime(_now()[:7], "%Y-%m")
+        prev = (this - timedelta(days=1)).strftime("%Y-%m")
+        for m in (this.strftime("%Y-%m"), prev):
+            tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, m)
+            rows = self._get_rows(tab, IRTS_SHEET_ID)
+            for i in range(len(rows) - 1, 0, -1):
+                if _safe(rows[i], 3) == who and not _safe(rows[i], 1):
+                    return tab, i + 1, rows[i]
+        return None, None, None
+
+    def irts_in(self, branch: str, who: str) -> dict:
+        _, n, r = self._open_irts(who)
+        if n:
+            return {"already": True, "in": r[0], "branch": _safe(r, 2)}
+        now = _now()
+        tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID)
+        self._append_row(tab, [now, "", branch, who, ""], IRTS_SHEET_ID)
+        return {"already": False, "in": now, "branch": branch}
+
+    def irts_out(self, who: str) -> Optional[dict]:
+        tab, n, r = self._open_irts(who)
+        if not n:
+            return None
+        now = _now()
+        f = "%Y-%m-%d %H:%M"
+        hours = round((datetime.strptime(now, f) - datetime.strptime(r[0], f)).total_seconds() / 3600, 2)
+        self._update_cell(tab, n, "B", now, IRTS_SHEET_ID)
+        self._update_cell(tab, n, "E", str(hours), IRTS_SHEET_ID)
+        return {"in": r[0], "out": now, "hours": hours, "branch": _safe(r, 2)}
+
+    def irts_month(self, month: str) -> dict:
+        """'2026-12' → {хэн: {"hours": .., "days": .., "open": ..}}."""
+        tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, month)
+        out = {}
+        for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]:
+            if not _safe(r, 0):
+                continue
+            p = out.setdefault(_safe(r, 3), {"hours": 0.0, "days": set(), "open": 0})
+            p["days"].add(r[0][:10])
+            try:
+                p["hours"] += float(_safe(r, 4))
+            except ValueError:
+                p["open"] += 1      # явсан гэж дараагүй
+        return {k: {**v, "days": len(v["days"]), "hours": round(v["hours"], 2)} for k, v in out.items()}
+
+    # ── Тооллого ──────────────────────────────────────────────────────────────
+
+    def toollogo(self, branch: str, counts: dict, who: str) -> list[dict]:
+        """counts = {зүйл: тоолсон тоо}. Агуулахыг тоолсон тоогоор тавьж, зөрүүг бүртгэнэ."""
+        cur = {it["item"]: it["qty"] for it in self.get_aguulakh(branch)}
+        tab = self._month_tab(COUNT_TAB, COUNT_HEADERS, TOOLLOGO_SHEET_ID)
+        now, res = _now(), []
+        for item, n in counts.items():
+            was = cur.get(item, 0)
+            if n != was:
+                self.adjust_stock(branch, item, n - was, f"тооллого {now[:10]}")
+            self._append_row(tab, [now, branch, item, str(was), str(n), str(n - was), who],
+                             TOOLLOGO_SHEET_ID)
+            res.append({"item": item, "was": was, "now": n, "diff": n - was})
+        return res
+
+    # ── Checklist ─────────────────────────────────────────────────────────────
+
+    def get_checklist(self, branch: str) -> list[str]:
+        self._ensure_tab(TAB_CHECK, CHECK_HEADERS, TOOLLOGO_SHEET_ID)
+        return [_safe(r, 0).strip() for r in self._get_rows(TAB_CHECK, TOOLLOGO_SHEET_ID)[1:]
+                if _safe(r, 0).strip() and _safe(r, 1).strip().lower() in ("", branch.lower())]
+
+    def add_checklist(self, branch: str, who: str, done: list, missed: list):
+        tab = self._month_tab(CHECK_LOG_TAB, CHECK_LOG_HEADERS, TOOLLOGO_SHEET_ID)
+        self._append_row(tab, [_now(), branch, who, ", ".join(done), ", ".join(missed)],
+                         TOOLLOGO_SHEET_ID)
 
     # ── Акт ──────────────────────────────────────────────────────────────────
 

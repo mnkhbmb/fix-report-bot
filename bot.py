@@ -638,6 +638,169 @@ async def haalt_cmd(interaction: discord.Interaction,
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+#  Менежерийн ажил: /irts  /irts_tailan  /toollogo  /checklist
+# ═══════════════════════════════════════════════════════════════════════════════
+async def to_mgmt(content: str):
+    """Удирдлагын сувагт (TULGALT_CHANNEL_ID) мэдэгдэнэ; тохируулаагүй бол чимээгүй."""
+    ch = client.get_channel(TULGALT_CHANNEL_ID) if TULGALT_CHANNEL_ID else None
+    if ch:
+        await ch.send(content)
+
+
+class IrtsView(ui.View):
+    def __init__(self, branch: str):
+        super().__init__(timeout=300)
+        self.branch = branch
+
+    @ui.button(label="Ирлээ", emoji="✅", style=discord.ButtonStyle.success)
+    async def came(self, interaction: discord.Interaction, _):
+        await interaction.response.defer()
+        r = await db(client.sheets.irts_in, self.branch, str(interaction.user))
+        if r["already"]:
+            return await interaction.edit_original_response(
+                content=f"ℹ Та {r['in']}-д **{r['branch']}**-д ирсэн гэж бүртгэгдсэн байна. Явахдаа 🏁 дарна уу.", view=None)
+        await interaction.edit_original_response(content=f"✅ Бүртгэлээ: {r['in']}", view=None)
+        msg = f"✅ **{interaction.user.display_name}** ирлээ · {self.branch} · {r['in'][11:]}"
+        await interaction.channel.send(msg)
+        await to_mgmt(msg)
+
+    @ui.button(label="Явлаа", emoji="🏁", style=discord.ButtonStyle.secondary)
+    async def left(self, interaction: discord.Interaction, _):
+        await interaction.response.defer()
+        r = await db(client.sheets.irts_out, str(interaction.user))
+        if not r:
+            return await interaction.edit_original_response(
+                content="❌ Ирсэн бүртгэл олдсонгүй. Эхлээд ✅ Ирлээ дарна уу.", view=None)
+        await interaction.edit_original_response(content=f"🏁 Бүртгэлээ: {r['out']} · {r['hours']} цаг", view=None)
+        msg = (f"🏁 **{interaction.user.display_name}** явлаа · {r['branch']} · "
+               f"{r['in'][11:]} → {r['out'][11:]} (**{r['hours']} цаг**)")
+        await interaction.channel.send(msg)
+        await to_mgmt(msg)
+
+
+@client.tree.command(name="irts", description="Ирц: ирсэн / явсан цагаа бүртгэх")
+async def irts_cmd(interaction: discord.Interaction):
+    await interaction.response.send_message(
+        "Ирсэн үү, явж байна уу?", view=IrtsView(interaction.channel.name), ephemeral=True)
+
+
+@client.tree.command(name="irts_tailan", description="Сарын ирц: хүн бүрийн ажилласан цаг (удирдлагын суваг)")
+@app_commands.describe(sar="Сар YYYY-MM (хоосон бол энэ сар)")
+async def irts_tailan_cmd(interaction: discord.Interaction, sar: str = ""):
+    if TULGALT_CHANNEL_ID and interaction.channel_id != TULGALT_CHANNEL_ID:
+        return await interaction.response.send_message("❌ Зөвхөн удирдлагын сувагт.", ephemeral=True)
+    sar = sar.strip() or datetime.now(UB).strftime("%Y-%m")
+    if not re.fullmatch(r"\d{4}-\d{2}", sar):
+        return await interaction.response.send_message("❌ Сар `2026-12` хэлбэрээр.", ephemeral=True)
+    await interaction.response.defer()
+    m = await db(client.sheets.irts_month, sar)
+    if not m:
+        return await interaction.followup.send(f"📋 {sar}: ирцийн бүртгэл алга.")
+    lines = [f"• **{who}** — `{v['hours']} цаг` · {v['days']} өдөр"
+             + (f" · ⚠ {v['open']} удаа явсныг дараагүй" if v["open"] else "")
+             for who, v in sorted(m.items(), key=lambda kv: -kv[1]["hours"])]
+    await interaction.followup.send(embed=discord.Embed(
+        title=f"📋 Ирц — {sar}", description="\n".join(lines), color=0x3498DB))
+
+
+class CountModal(ui.Modal):
+    def __init__(self, view: "CountView"):
+        super().__init__(title=f"📦 Тооллого {view.pos + 1}-{min(view.pos + 5, len(view.items))}/{len(view.items)}")
+        self.v = view
+        self.fields = []
+        for it in view.items[view.pos:view.pos + 5]:
+            f = ui.TextInput(label=it["item"][:45], placeholder=f"Бүртгэлд: {it['qty']}", max_length=6)
+            self.add_item(f)
+            self.fields.append((it["item"], f))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        try:
+            nums = {item: int(f.value.strip()) for item, f in self.fields}
+        except ValueError:
+            return await interaction.response.send_message("❌ Зөвхөн тоо оруулна уу. Дахин дарна уу.", ephemeral=True)
+        if any(n < 0 for n in nums.values()):
+            return await interaction.response.send_message("❌ Сөрөг тоо болохгүй.", ephemeral=True)
+        v = self.v
+        v.counts.update(nums)
+        v.pos += 5
+        if v.pos < len(v.items):
+            return await interaction.response.edit_message(content=v.label(), view=v)
+        await interaction.response.edit_message(content="⏳ Хадгалж байна…", view=None)
+        res = await db(client.sheets.toollogo, v.branch, v.counts, str(interaction.user))
+        diff = [r for r in res if r["diff"]]
+        lines = [f"• **{r['item']}**: {r['was']} → {r['now']} (`{r['diff']:+d}`)" for r in diff]
+        head = f"📦 **Тооллого — {v.branch}** · {interaction.user.display_name} · {len(res)} зүйл"
+        body = "\n".join(lines) if lines else "✅ Бүгд бүртгэлтэй таарлаа."
+        await interaction.followup.send(f"{head}\n{body}")
+        if diff:
+            await to_mgmt(f"{head}\n⚠ Зөрүү:\n{body}")
+
+
+class CountView(ui.View):
+    def __init__(self, branch: str, items: list):
+        super().__init__(timeout=1800)
+        self.branch, self.items, self.pos, self.counts = branch, items, 0, {}
+
+    def label(self) -> str:
+        return (f"📦 **{self.branch}** тооллого: {len(self.items)} зүйл. "
+                f"Дараагийн {self.pos + 1}-{min(self.pos + 5, len(self.items))}-г тоолоод оруулна уу.")
+
+    @ui.button(label="Тоолох", emoji="✏️", style=discord.ButtonStyle.primary)
+    async def go(self, interaction: discord.Interaction, _):
+        await interaction.response.send_modal(CountModal(self))
+
+
+@client.tree.command(name="toollogo", description="Агуулахын тооллого: зүйл бүрийн бодит тоог оруулах")
+async def toollogo_cmd(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True)
+    branch = interaction.channel.name
+    items = await db(client.sheets.get_aguulakh, branch)
+    if not items:
+        return await interaction.followup.send("📦 Агуулах хоосон. `/stock_add`-аар зүйл нэмнэ үү.", ephemeral=True)
+    v = CountView(branch, items)
+    await interaction.followup.send(v.label(), view=v, ephemeral=True)
+
+
+class CheckView(ui.View):
+    def __init__(self, branch: str, items: list):
+        super().__init__(timeout=1800)
+        self.branch, self.items, self.done = branch, items, []
+        sel = ui.Select(placeholder="Хийсэн ажлаа сонгоно уу", min_values=0, max_values=len(items),
+                        options=[discord.SelectOption(label=t[:100], value=str(i)) for i, t in enumerate(items)])
+        sel.callback = self.picked
+        self.sel = sel
+        self.add_item(sel)
+
+    async def picked(self, interaction: discord.Interaction):
+        self.done = [self.items[int(i)] for i in self.sel.values]
+        await interaction.response.defer()
+
+    @ui.button(label="Илгээх", emoji="📨", style=discord.ButtonStyle.success, row=1)
+    async def send(self, interaction: discord.Interaction, _):
+        missed = [t for t in self.items if t not in self.done]
+        await interaction.response.edit_message(content="⏳ Хадгалж байна…", view=None)
+        await db(client.sheets.add_checklist, self.branch, str(interaction.user), self.done, missed)
+        who = interaction.user.display_name
+        head = f"📝 **Checklist — {self.branch}** · {who} · {len(self.done)}/{len(self.items)}"
+        body = ("\n❌ Хийгээгүй: " + ", ".join(missed)) if missed else " ✅"
+        await interaction.followup.send(head + body)
+        if missed:
+            await to_mgmt(head + body)
+
+
+@client.tree.command(name="checklist", description="Өдөр тутмын ажлын checklist бөглөх")
+async def checklist_cmd(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True)
+    branch = interaction.channel.name
+    items = (await db(client.sheets.get_checklist, branch))[:25]   # ponytail: Discord select 25 хүртэл
+    if not items:
+        return await interaction.followup.send(
+            "📝 Checklist хоосон. Sheet-ийн `Checklist` табд ажлуудаа бичнэ үү.", ephemeral=True)
+    await interaction.followup.send("Өнөөдөр хийсэн ажлаа сонгоод **Илгээх** дарна уу:",
+                                    view=CheckView(branch, items), ephemeral=True)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 #  /help  — Командуудын жагсаалт
 # ═══════════════════════════════════════════════════════════════════════════════
 @client.tree.command(name="help", description="Засварын бүртгэлийн бүх командын жагсаалт")
@@ -714,6 +877,17 @@ async def help_cmd(interaction: discord.Interaction):
             "`/aguulakh` — Энэ салбарын агуулах харах\n"
             "`/stock_add item:mouse qty:10` — Нэмэх (сөрөг тоо хасна)\n"
             "`/swap item:mouse qty:1 reason:эвдэрсэн` — Солих + лог"
+        ),
+        inline=False
+    )
+
+    embed.add_field(
+        name="👷 Ажилтны командууд",
+        value=(
+            "`/irts` — ✅ Ирлээ / 🏁 Явлаа (цаг бүртгэнэ)\n"
+            "`/toollogo` — Агуулахын зүйл бүрийн бодит тоог оруулах\n"
+            "`/checklist` — Өдрийн ажлын жагсаалт бөглөх\n"
+            "`/irts_tailan sar:2026-12` — Сарын ажилласан цаг (удирдлагын суваг)"
         ),
         inline=False
     )
