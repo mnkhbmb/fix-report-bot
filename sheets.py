@@ -178,7 +178,7 @@ def build_tootsoo(staff: list, rows: list, m: int, d0: int, d1: int, per_line: i
     by = {}
     for r in rows:
         by.setdefault((_safe(r, 1), _safe(r, 2).lower()), {}).setdefault(int(_safe(r, 0)[8:10]), []).append(r)
-    people = [dict(p) for p in staff]
+    people = [dict(p) for p in staff if not p.get("left") or (p["name"], p["branch"]) in by]   # гарсан: ирцтэй бол л
     known = {(p["name"], p["branch"]) for p in people}
     people += [{"name": n, "branch": b, "role": "?", "bank": "", "acct": ""}
                for (n, b) in by if (n, b) not in known]
@@ -666,17 +666,17 @@ class SheetsClient:
         self._ensure_tab(tab, headers, sheet_id)
         return tab
 
-    def get_staff(self, branch: str = "") -> list[dict]:
-        """Идэвхтэй ажилчид (branch өгвөл тэр салбарынх)."""
+    def get_staff(self, branch: str = "", with_left: bool = False) -> list[dict]:
+        """Идэвхтэй ажилчид (branch өгвөл тэр салбарынх); with_left → гарсныг ч ("left": True)."""
         self._ensure_tab(STAFF_TAB, STAFF_HEADERS, IRTS_SHEET_ID)
         out = []
         for r in self._get_rows(STAFF_TAB, IRTS_SHEET_ID)[1:]:
             r = [str(x).strip() for x in r] + [""] * 9
-            if not r[0] or r[8] == "0" or (branch and r[1].lower() != branch.lower()):
+            if not r[0] or (r[8] == "0" and not with_left) or (branch and r[1].lower() != branch.lower()):
                 continue
             num = lambda v: float(v.replace(",", "")) if re.fullmatch(r"[\d.,]+", v) else 0
             out.append({"name": r[0], "branch": r[1].lower(), "role": r[2], "day": num(r[3]), "night": num(r[4]),
-                        "meal": num(r[5]), "bank": r[6], "acct": r[7]})
+                        "meal": num(r[5]), "bank": r[6], "acct": r[7], "left": r[8] == "0"})
         return out
 
     def add_staff(self, branch: str, name: str, role: str, day: float, night: float, meal: float = 0) -> str:
@@ -740,20 +740,24 @@ class SheetsClient:
         rows = [r for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]
                 if _safe(r, 0)[:7] == month and d0 <= int(_safe(r, 0)[8:10] or 0) <= d1]
         res = {}
-        for br, (grid, totals, blocks) in build_tootsoo(self.get_staff(), rows, m, d0, d1).items():
+        # ponytail: meta-г нэг л удаа уншина (Sheets 60 уншилт/мин хязгаар)
+        ids = {x["properties"]["title"]: x["properties"]["sheetId"]
+               for x in self.svc.get(spreadsheetId=IRTS_SHEET_ID).execute()["sheets"]}
+        for br, (grid, totals, blocks) in build_tootsoo(self.get_staff(with_left=True), rows, m, d0, d1).items():
             name = TOOTSOO_TAB.format(br, month, f"{d0}-{d1}")
-            self._ensure_sheet_exists(name, IRTS_SHEET_ID)
+            if name not in ids:
+                rep = self.svc.batchUpdate(spreadsheetId=IRTS_SHEET_ID, body={"requests": [
+                    {"addSheet": {"properties": {"title": name}}}]}).execute()
+                ids[name] = rep["replies"][0]["addSheet"]["properties"]["sheetId"]
             self.svc.values().clear(spreadsheetId=IRTS_SHEET_ID, range=f"'{name}'!A:ZZ").execute()
             self.svc.values().update(spreadsheetId=IRTS_SHEET_ID, range=f"'{name}'!A1",
                                      valueInputOption="USER_ENTERED", body={"values": grid}).execute()
-            self._style_tootsoo(name, blocks, d1 - d0 + 1)
+            self._style_tootsoo(ids[name], blocks, d1 - d0 + 1)
             res[name] = totals
         return res
 
-    def _style_tootsoo(self, tab: str, blocks: list, ndays: int):
+    def _style_tootsoo(self, sid: int, blocks: list, ndays: int):
         """Зураг шиг: хүн бүр тусдаа цэнхэр хүснэгт, толгой/нийт мөр тод, унаа хоол ₮."""
-        meta = self.svc.get(spreadsheetId=IRTS_SHEET_ID).execute()
-        sid = next(x["properties"]["sheetId"] for x in meta["sheets"] if x["properties"]["title"] == tab)
         LIGHT, DARK = (0.79, 0.85, 0.97), (0.43, 0.62, 0.92)
 
         def cell(r0, r1, c0, c1, fmt, fields):
