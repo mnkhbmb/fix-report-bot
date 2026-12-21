@@ -183,15 +183,17 @@ def build_tootsoo(staff: list, rows: list, m: int, d0: int, d1: int, per_line: i
                for (n, b) in by if (n, b) not in known]
     out = {}
     for br in dict.fromkeys(p["branch"] for p in people):
-        grid, totals = [], []
+        grid, totals, blocks = [], [], []   # blocks = (мөр, багана) хүн бүрийн хүснэгтийн зүүн дээд
         mine = [p for p in people if p["branch"] == br]
         for role in dict.fromkeys(p.get("role", "") for p in mine):
             group = [p for p in mine if p.get("role", "") == role]
+            blocks.append(("role", len(grid), 0))
             grid.append([role or "Ажилчид"])
             for i in range(0, len(group), per_line):
                 top, head, foot = [], [], []
                 body = [[] for _ in range(d0, d1 + 1)]
-                for p in group[i:i + per_line]:
+                for j, p in enumerate(group[i:i + per_line]):
+                    blocks.append(("person", len(grid), j * 4))
                     days = by.get((p["name"], p["branch"]), {})
                     top += ["", p.get("bank", ""), p.get("acct", ""), ""]
                     head += [p["name"], "унаа хоол", "гарсан цаг", ""]
@@ -207,7 +209,7 @@ def build_tootsoo(staff: list, rows: list, m: int, d0: int, d1: int, per_line: i
                     foot += ["Нийт", _fmt(meal), _fmt(hrs), ""]
                     totals.append({"name": p["name"], "days": len(days), "meal": meal, "hours": hrs})
                 grid += [top, head] + body + [foot, []]
-        out[br] = (grid, totals)
+        out[br] = (grid, totals, blocks)
     return out
 
 
@@ -697,14 +699,50 @@ class SheetsClient:
         rows = [r for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]
                 if _safe(r, 0)[:7] == month and d0 <= int(_safe(r, 0)[8:10] or 0) <= d1]
         res = {}
-        for br, (grid, totals) in build_tootsoo(self.get_staff(), rows, m, d0, d1).items():
+        for br, (grid, totals, blocks) in build_tootsoo(self.get_staff(), rows, m, d0, d1).items():
             name = TOOTSOO_TAB.format(br, month, f"{d0}-{d1}")
             self._ensure_sheet_exists(name, IRTS_SHEET_ID)
             self.svc.values().clear(spreadsheetId=IRTS_SHEET_ID, range=f"'{name}'!A:ZZ").execute()
             self.svc.values().update(spreadsheetId=IRTS_SHEET_ID, range=f"'{name}'!A1",
                                      valueInputOption="USER_ENTERED", body={"values": grid}).execute()
+            self._style_tootsoo(name, blocks, d1 - d0 + 1)
             res[name] = totals
         return res
+
+    def _style_tootsoo(self, tab: str, blocks: list, ndays: int):
+        """Зураг шиг: хүн бүр тусдаа цэнхэр хүснэгт, толгой/нийт мөр тод, унаа хоол ₮."""
+        meta = self.svc.get(spreadsheetId=IRTS_SHEET_ID).execute()
+        sid = next(x["properties"]["sheetId"] for x in meta["sheets"] if x["properties"]["title"] == tab)
+        LIGHT, DARK = (0.79, 0.85, 0.97), (0.43, 0.62, 0.92)
+
+        def cell(r0, r1, c0, c1, fmt, fields):
+            return {"repeatCell": {"range": {"sheetId": sid, "startRowIndex": r0, "endRowIndex": r1,
+                                             "startColumnIndex": c0, "endColumnIndex": c1},
+                                   "cell": {"userEnteredFormat": fmt}, "fields": fields}}
+        bg = lambda c: {"backgroundColorStyle": {"rgbColor": dict(zip(("red", "green", "blue"), c))}}
+        bold = {"textFormat": {"bold": True}}
+        reqs = [cell(0, 1000, 0, 40, {}, "userEnteredFormat")]       # хуучин хэлбэрийг арилгана
+        maxc = 0
+        for kind, r, c in blocks:
+            if kind == "role":
+                reqs.append(cell(r, r + 1, 0, 1, {"textFormat": {"bold": True, "fontSize": 12}}, "userEnteredFormat"))
+                continue
+            maxc = max(maxc, c + 4)
+            foot = r + 2 + ndays
+            reqs += [
+                cell(r, r + 1, c + 1, c + 3, {**bg(LIGHT), **bold, "horizontalAlignment": "CENTER"}, "userEnteredFormat"),
+                cell(r + 1, r + 2, c, c + 3, {**bg(DARK), **bold}, "userEnteredFormat"),
+                cell(r + 1, r + 2, c, c + 1, {**bg(DARK), "textFormat": {"bold": True, "italic": True}}, "userEnteredFormat"),
+                cell(r + 2, foot, c, c + 3, bg(LIGHT), "userEnteredFormat"),
+                cell(foot, foot + 1, c, c + 3, {**bg(DARK), **bold}, "userEnteredFormat"),
+                cell(r + 2, foot + 1, c + 1, c + 2,
+                     {"numberFormat": {"type": "CURRENCY", "pattern": "₮#,##0"}}, "userEnteredFormat.numberFormat"),
+            ]
+        for k in range(3, maxc, 4):   # хүснэгт хоорондын нарийн зай
+            reqs.append({"updateDimensionProperties": {
+                "range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": k, "endIndex": k + 1},
+                "properties": {"pixelSize": 24}, "fields": "pixelSize"}})
+        self.svc.batchUpdate(spreadsheetId=IRTS_SHEET_ID, body={"requests": reqs}).execute()
 
     # ── Тооллого ──────────────────────────────────────────────────────────────
 

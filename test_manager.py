@@ -41,12 +41,13 @@ s.data["Ирц 2026-12"].append(["2026-12-17", "Шинэхүү", "4-ps", "Өдө
 rows = [r for r in s.data["Ирц 2026-12"][1:] if r[0] >= "2026-12-16"]
 out = sh.build_tootsoo(s.get_staff(), rows, 12, 16, 31)
 assert list(out) == ["4-муис", "4-ps"], list(out)
-grid, tot = out["4-муис"]
+grid, tot, blocks = out["4-муис"]
 assert {t["name"]: (t["days"], t["meal"], t["hours"]) for t in tot} == {
     "Дөлгөөн": (0, 0, 0), "Ринчинсүрэн": (2, 14000, 24), "Цолмон": (1, 7000, 7)}
 assert grid[0] == ["Админ"] and grid[2][4] == "Ринчинсүрэн" and grid[1][6] == "222"
 assert grid[3][4:7] == ["12,16 Орой", "7000", "14"] and grid[3 + 16][4:7] == ["Нийт", "14000", "24"]
 assert ["Үйлчлэгч"] in grid
+assert blocks[:3] == [("role", 0, 0), ("person", 1, 0), ("person", 1, 4)], blocks
 assert [t["name"] for t in out["4-ps"][1]] == ["Галбадрах", "Шинэхүү"]
 # ижил нэр, өөр салбар → холилдохгүй
 x = sh.build_tootsoo([{"name": "Буян", "branch": "a", "role": ""}, {"name": "Буян", "branch": "b", "role": ""}],
