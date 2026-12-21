@@ -113,8 +113,11 @@ SWAP_HEADERS = ["Огноо", "Салбар", "Зүйл", "Тоо", "Шалтг�
 # Sheet 1 (IRTS_SHEET_ID): ирц + тооцоо, сар бүр шинэ таб.  Sheet 2 (TOOLLOGO_SHEET_ID): тооллого + checklist.
 IRTS_SHEET_ID = os.environ.get("IRTS_SHEET_ID") or REPORT_SHEET_ID
 TOOLLOGO_SHEET_ID = os.environ.get("TOOLLOGO_SHEET_ID") or REPORT_SHEET_ID
-IRTS_TAB = "Ирц {}"                     # {} = YYYY-MM
-IRTS_HEADERS = ["Ирсэн", "Явсан", "Салбар", "Хэн", "Цаг", "Discord ID"]   # нэг мөр = нэг ирэлт; Хэн = nickname
+IRTS_TAB = "Ирц {}"                     # {} = YYYY-MM; админ нэрээр нь бүртгэнэ
+IRTS_HEADERS = ["Огноо", "Нэр", "Салбар", "Ээлж", "Цаг", "Унаа хоол", "Бүртгэсэн"]
+STAFF_TAB = "Ажилчид"                   # удирдлага гараар засна
+STAFF_HEADERS = ["Нэр", "Салбар", "Үүрэг", "Өдрийн цаг", "Оройн цаг", "Унаа хоол", "Банк", "Данс", "Идэвхтэй"]
+TOOTSOO_TAB = "{} {} ({})"              # салбар бүр тусдаа: "4-муис 2026-12 (16-31)"
 COUNT_TAB = "Тооллого {}"
 COUNT_HEADERS = ["Огноо", "Салбар", "Зүйл", "Бүртгэлд", "Тоолсон", "Зөрүү", "Хэн"]
 TAB_CHECK = "Checklist"                 # удирдлага ажлуудаа энд бичнэ (сар солигдохгүй)
@@ -161,6 +164,58 @@ async def db(fn, *a, **kw):
         with LOCK:
             return fn(*a, **kw)
     return await asyncio.to_thread(run)
+
+
+def _fmt(x) -> str:
+    """10.0 → '10', 7.5 → '7.5'"""
+    return f"{x:g}" if isinstance(x, (int, float)) else str(x)
+
+
+def build_tootsoo(staff: list, rows: list, m: int, d0: int, d1: int, per_line: int = 4) -> dict:
+    """Excel-ийн хэлбэр → {салбар: (grid, totals)}. Таб доторх бүлэг = үүрэг (Админ, Заал…),
+    хүн бүр 3 багана (өдөр | унаа хоол | цаг) + хоосон багана. Ажилчид-д байхгүй нэрийг бас гаргана."""
+    by = {}
+    for r in rows:
+        by.setdefault((_safe(r, 1), _safe(r, 2).lower()), {})[int(_safe(r, 0)[8:10])] = r   # нэр+салбар
+    people = list(staff)
+    known = {(p["name"], p["branch"]) for p in people}
+    people += [{"name": n, "branch": b, "role": "?", "bank": "", "acct": ""}
+               for (n, b) in by if (n, b) not in known]
+    out = {}
+    for br in dict.fromkeys(p["branch"] for p in people):
+        grid, totals = [], []
+        mine = [p for p in people if p["branch"] == br]
+        for role in dict.fromkeys(p.get("role", "") for p in mine):
+            group = [p for p in mine if p.get("role", "") == role]
+            grid.append([role or "Ажилчид"])
+            for i in range(0, len(group), per_line):
+                top, head, foot = [], [], []
+                body = [[] for _ in range(d0, d1 + 1)]
+                for p in group[i:i + per_line]:
+                    days = by.get((p["name"], p["branch"]), {})
+                    top += ["", p.get("bank", ""), p.get("acct", ""), ""]
+                    head += [p["name"], "унаа хоол", "гарсан цаг", ""]
+                    meal = hrs = 0.0
+                    for k, d in enumerate(range(d0, d1 + 1)):
+                        r = days.get(d)
+                        if r:
+                            mv, hv = _num(_safe(r, 5)), _num(_safe(r, 4))
+                            meal += mv; hrs += hv
+                            body[k] += [f"{m},{d} {_safe(r, 3)}", _fmt(mv), _fmt(hv), ""]
+                        else:
+                            body[k] += ["", "", "", ""]
+                    foot += ["Нийт", _fmt(meal), _fmt(hrs), ""]
+                    totals.append({"name": p["name"], "days": len(days), "meal": meal, "hours": hrs})
+                grid += [top, head] + body + [foot, []]
+        out[br] = (grid, totals)
+    return out
+
+
+def _num(v: str) -> float:
+    try:
+        return float(str(v).replace(",", ""))
+    except ValueError:
+        return 0.0
 
 
 class SheetsClient:
@@ -598,59 +653,58 @@ class SheetsClient:
             "remaining": adj["new_qty"]
         }
 
-    # ── Ирц (сар бүр "Ирц YYYY-MM") ───────────────────────────────────────────
+    # ── Ирц: админ ажилчдыг нэрээр нь бүртгэнэ, цаг нь Ажилчид табын тогтмол цаг ──────
 
     def _month_tab(self, fmt: str, headers: list, sheet_id: str, month: str = "") -> str:
         tab = fmt.format(month or _now()[:7])
         self._ensure_tab(tab, headers, sheet_id)
         return tab
 
-    def _open_irts(self, uid: str):
-        """Тухайн хүний явсан цаггүй сүүлийн мөр — энэ сар, эсвэл өмнөх сар (сарын заагийн шөнө)."""
-        this = datetime.strptime(_now()[:7], "%Y-%m")
-        prev = (this - timedelta(days=1)).strftime("%Y-%m")
-        for m in (this.strftime("%Y-%m"), prev):
-            tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, m)
-            rows = self._get_rows(tab, IRTS_SHEET_ID)
-            for i in range(len(rows) - 1, 0, -1):
-                if _safe(rows[i], 5) == uid and not _safe(rows[i], 1):
-                    return tab, i + 1, rows[i]
-        return None, None, None
-
-    def irts_in(self, branch: str, who: str, uid: str) -> dict:
-        _, n, r = self._open_irts(uid)
-        if n:
-            return {"already": True, "in": r[0], "branch": _safe(r, 2)}
-        now = _now()
-        tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID)
-        self._append_row(tab, [now, "", branch, who, "", uid], IRTS_SHEET_ID)
-        return {"already": False, "in": now, "branch": branch}
-
-    def irts_out(self, uid: str) -> Optional[dict]:
-        tab, n, r = self._open_irts(uid)
-        if not n:
-            return None
-        now = _now()
-        f = "%Y-%m-%d %H:%M"
-        hours = round((datetime.strptime(now, f) - datetime.strptime(r[0], f)).total_seconds() / 3600, 2)
-        self._update_cell(tab, n, "B", now, IRTS_SHEET_ID)
-        self._update_cell(tab, n, "E", str(hours), IRTS_SHEET_ID)
-        return {"in": r[0], "out": now, "hours": hours, "branch": _safe(r, 2)}
-
-    def irts_month(self, month: str) -> dict:
-        """'2026-12' → {хэн: {"hours": .., "days": .., "open": ..}}."""
-        tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, month)
-        out = {}
-        for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]:
-            if not _safe(r, 0):
+    def get_staff(self, branch: str = "") -> list[dict]:
+        """Идэвхтэй ажилчид (branch өгвөл тэр салбарынх)."""
+        self._ensure_tab(STAFF_TAB, STAFF_HEADERS, IRTS_SHEET_ID)
+        out = []
+        for r in self._get_rows(STAFF_TAB, IRTS_SHEET_ID)[1:]:
+            r = [str(x).strip() for x in r] + [""] * 9
+            if not r[0] or r[8] == "0" or (branch and r[1].lower() != branch.lower()):
                 continue
-            p = out.setdefault(_safe(r, 3), {"hours": 0.0, "days": set(), "open": 0})
-            p["days"].add(r[0][:10])
-            try:
-                p["hours"] += float(_safe(r, 4))
-            except ValueError:
-                p["open"] += 1      # явсан гэж дараагүй
-        return {k: {**v, "days": len(v["days"]), "hours": round(v["hours"], 2)} for k, v in out.items()}
+            num = lambda v: float(v.replace(",", "")) if re.fullmatch(r"[\d.,]+", v) else 0
+            out.append({"name": r[0], "branch": r[1].lower(), "role": r[2], "day": num(r[3]), "night": num(r[4]),
+                        "meal": num(r[5]), "bank": r[6], "acct": r[7]})
+        return out
+
+    def irts_add(self, branch: str, picks: list, by: str) -> dict:
+        """picks = [(staff dict, "Өдөр"|"Орой")]. Өнөөдөр давхар бүртгэхгүй."""
+        tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID)
+        today = _now()[:10]
+        seen = {(_safe(r, 0), _safe(r, 1), _safe(r, 2).lower(), _safe(r, 3))
+                for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]}
+        added, skipped = [], []
+        for p, shift in picks:
+            if (today, p["name"], branch.lower(), shift) in seen:
+                skipped.append(p["name"]); continue
+            hours = p["night"] if shift == "Орой" else p["day"]
+            self._append_row(tab, [today, p["name"], branch, shift, _fmt(hours), _fmt(p["meal"]), by],
+                             IRTS_SHEET_ID)
+            added.append(f"{p['name']} ({shift}, {_fmt(hours)}ц)")
+        return {"added": added, "skipped": skipped}
+
+    def tootsoo(self, month: str, half: int) -> dict:
+        """'2026-12', 1 (1-15) | 2 (16-эцэс) → салбар бүрт таб (Excel-ийн хэлбэрээр). {таб: totals}"""
+        y, m = map(int, month.split("-"))
+        d0, d1 = (1, 15) if half == 1 else (16, calendar.monthrange(y, m)[1])
+        tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, month)
+        rows = [r for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]
+                if _safe(r, 0)[:7] == month and d0 <= int(_safe(r, 0)[8:10] or 0) <= d1]
+        res = {}
+        for br, (grid, totals) in build_tootsoo(self.get_staff(), rows, m, d0, d1).items():
+            name = TOOTSOO_TAB.format(br, month, f"{d0}-{d1}")
+            self._ensure_sheet_exists(name, IRTS_SHEET_ID)
+            self.svc.values().clear(spreadsheetId=IRTS_SHEET_ID, range=f"'{name}'!A:ZZ").execute()
+            self.svc.values().update(spreadsheetId=IRTS_SHEET_ID, range=f"'{name}'!A1",
+                                     valueInputOption="USER_ENTERED", body={"values": grid}).execute()
+            res[name] = totals
+        return res
 
     # ── Тооллого ──────────────────────────────────────────────────────────────
 

@@ -638,7 +638,7 @@ async def haalt_cmd(interaction: discord.Interaction,
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  Менежерийн ажил: /irts  /irts_tailan  /toollogo  /checklist
+#  Менежерийн ажил: /irts  /tootsoo  /toollogo  /checklist
 # ═══════════════════════════════════════════════════════════════════════════════
 async def to_mgmt(content: str):
     """Удирдлагын сувагт (TULGALT_CHANNEL_ID) мэдэгдэнэ; тохируулаагүй бол чимээгүй."""
@@ -648,59 +648,86 @@ async def to_mgmt(content: str):
 
 
 class IrtsView(ui.View):
-    def __init__(self, branch: str):
-        super().__init__(timeout=300)
-        self.branch = branch
+    """Админ өнөөдөр ажилласан хүмүүсээ сонгоно; өдөр+орой хоёулаа гардаг хүнд ээлжийг асууна."""
+    def __init__(self, branch: str, staff: list):
+        super().__init__(timeout=900)
+        self.branch, self.staff, self.picked, self.shift = branch, staff, [], "Өдөр"
+        sel = ui.Select(placeholder="Өнөөдөр ажилласан хүмүүс", min_values=1, max_values=len(staff),
+                        options=[discord.SelectOption(
+                            label=p["name"][:100],
+                            description=f"{p['role']} · " + " / ".join(
+                                f"{k} {v:g}ц" for k, v in (("Өдөр", p["day"]), ("Орой", p["night"])) if v),
+                            value=str(i)) for i, p in enumerate(staff)])
+        sel.callback = self.on_pick
+        self.sel = sel
+        self.add_item(sel)
+        if any(p["day"] and p["night"] for p in staff):
+            sh = ui.Select(placeholder="Өдөр/орой гардаг хүний ээлж: 🌅 Өдөр", row=1, options=[
+                discord.SelectOption(label="Өдөр", emoji="🌅", value="Өдөр", default=True),
+                discord.SelectOption(label="Орой", emoji="🌙", value="Орой")])
+            sh.callback = self.on_shift
+            self.sh = sh
+            self.add_item(sh)
 
-    @ui.button(label="Ирлээ", emoji="✅", style=discord.ButtonStyle.success)
-    async def came(self, interaction: discord.Interaction, _):
+    async def on_pick(self, interaction: discord.Interaction):
+        self.picked = [self.staff[int(i)] for i in self.sel.values]
         await interaction.response.defer()
-        r = await db(client.sheets.irts_in, self.branch, interaction.user.display_name, str(interaction.user.id))
-        if r["already"]:
-            return await interaction.edit_original_response(
-                content=f"ℹ Та {r['in']}-д **{r['branch']}**-д ирсэн гэж бүртгэгдсэн байна. Явахдаа 🏁 дарна уу.", view=None)
-        await interaction.edit_original_response(content=f"✅ Бүртгэлээ: {r['in']}", view=None)
-        msg = f"✅ **{interaction.user.display_name}** ирлээ · {self.branch} · {r['in'][11:]}"
-        await interaction.channel.send(msg)
-        await to_mgmt(msg)
 
-    @ui.button(label="Явлаа", emoji="🏁", style=discord.ButtonStyle.secondary)
-    async def left(self, interaction: discord.Interaction, _):
+    async def on_shift(self, interaction: discord.Interaction):
+        self.shift = self.sh.values[0]
         await interaction.response.defer()
-        r = await db(client.sheets.irts_out, str(interaction.user.id))
-        if not r:
-            return await interaction.edit_original_response(
-                content="❌ Ирсэн бүртгэл олдсонгүй. Эхлээд ✅ Ирлээ дарна уу.", view=None)
-        await interaction.edit_original_response(content=f"🏁 Бүртгэлээ: {r['out']} · {r['hours']} цаг", view=None)
-        msg = (f"🏁 **{interaction.user.display_name}** явлаа · {r['branch']} · "
-               f"{r['in'][11:]} → {r['out'][11:]} (**{r['hours']} цаг**)")
-        await interaction.channel.send(msg)
-        await to_mgmt(msg)
+
+    @ui.button(label="Бүртгэх", emoji="✅", style=discord.ButtonStyle.success, row=2)
+    async def save(self, interaction: discord.Interaction, _):
+        if not self.picked:
+            return await interaction.response.send_message("Эхлээд хүмүүсээ сонгоно уу.", ephemeral=True)
+        # ponytail: нэг л ээлжтэй хүнд тэр ээлж нь; хоёулаа бол сонгосон ээлж
+        picks = [(p, self.shift if p["day"] and p["night"] else ("Өдөр" if p["day"] else "Орой"))
+                 for p in self.picked]
+        await interaction.response.edit_message(content="⏳ Бүртгэж байна…", view=None)
+        r = await db(client.sheets.irts_add, self.branch, picks, interaction.user.display_name)
+        msg = f"📋 **Ирц — {self.branch}** · {interaction.user.display_name}"
+        if r["added"]:
+            msg += "\n✅ " + ", ".join(r["added"])
+        if r["skipped"]:
+            msg += "\nℹ Өнөөдөр аль хэдийн бүртгэгдсэн: " + ", ".join(r["skipped"])
+        await interaction.followup.send(msg)
 
 
-@client.tree.command(name="irts", description="Ирц: ирсэн / явсан цагаа бүртгэх")
+@client.tree.command(name="irts", description="Ирц: өнөөдөр ажилласан хүмүүсийг нэрээр нь бүртгэх")
 async def irts_cmd(interaction: discord.Interaction):
-    await interaction.response.send_message(
-        "Ирсэн үү, явж байна уу?", view=IrtsView(interaction.channel.name), ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    branch = interaction.channel.name
+    staff = (await db(client.sheets.get_staff, branch))[:25]   # ponytail: Discord select 25 хүртэл
+    if not staff:
+        return await interaction.followup.send(
+            f"❌ `{branch}` салбарт ажилтан алга. Ирц Sheet-ийн `Ажилчид` табд нэмнэ үү.", ephemeral=True)
+    await interaction.followup.send("Өнөөдөр ажилласан хүмүүсээ сонгоод **Бүртгэх** дарна уу:",
+                                    view=IrtsView(branch, staff), ephemeral=True)
 
 
-@client.tree.command(name="irts_tailan", description="Сарын ирц: хүн бүрийн ажилласан цаг (удирдлагын суваг)")
-@app_commands.describe(sar="Сар YYYY-MM (хоосон бол энэ сар)")
-async def irts_tailan_cmd(interaction: discord.Interaction, sar: str = ""):
+@client.tree.command(name="tootsoo", description="Хагас сарын ирцийн тооцоо: салбар бүрт таб үүсгэнэ (удирдлагын суваг)")
+@app_commands.describe(hagas="Аль хагас", sar="Сар YYYY-MM (хоосон бол энэ сар)")
+@app_commands.choices(hagas=[
+    app_commands.Choice(name="1-15", value=1),
+    app_commands.Choice(name="16-сарын эцэс", value=2),
+])
+async def tootsoo_cmd(interaction: discord.Interaction, hagas: app_commands.Choice[int], sar: str = ""):
     if TULGALT_CHANNEL_ID and interaction.channel_id != TULGALT_CHANNEL_ID:
         return await interaction.response.send_message("❌ Зөвхөн удирдлагын сувагт.", ephemeral=True)
     sar = sar.strip() or datetime.now(UB).strftime("%Y-%m")
     if not re.fullmatch(r"\d{4}-\d{2}", sar):
         return await interaction.response.send_message("❌ Сар `2026-12` хэлбэрээр.", ephemeral=True)
     await interaction.response.defer()
-    m = await db(client.sheets.irts_month, sar)
-    if not m:
-        return await interaction.followup.send(f"📋 {sar}: ирцийн бүртгэл алга.")
-    lines = [f"• **{who}** — `{v['hours']} цаг` · {v['days']} өдөр"
-             + (f" · ⚠ {v['open']} удаа явсныг дараагүй" if v["open"] else "")
-             for who, v in sorted(m.items(), key=lambda kv: -kv[1]["hours"])]
-    await interaction.followup.send(embed=discord.Embed(
-        title=f"📋 Ирц — {sar}", description="\n".join(lines), color=0x3498DB))
+    res = await db(client.sheets.tootsoo, sar, hagas.value)
+    if not res:
+        return await interaction.followup.send("📋 Ажилчид болон ирцийн бүртгэл алга.")
+    embed = discord.Embed(title=f"📋 Ирцийн тооцоо — {sar} ({hagas.name})", color=0x3498DB)
+    for tab, totals in list(res.items())[:25]:
+        lines = [f"• {t['name']} — {t['days']} өдөр · `{t['hours']:g}ц` · `{t['meal']:,.0f}₮`" for t in totals]
+        embed.add_field(name=f"🏢 {tab}", value="\n".join(lines)[:1024] or "—", inline=False)
+    embed.set_footer(text="Дэлгэрэнгүй нь Ирц Sheet-ийн салбар бүрийн табд")
+    await interaction.followup.send(embed=embed)
 
 
 class CountModal(ui.Modal):
@@ -884,10 +911,10 @@ async def help_cmd(interaction: discord.Interaction):
     embed.add_field(
         name="👷 Ажилтны командууд",
         value=(
-            "`/irts` — ✅ Ирлээ / 🏁 Явлаа (цаг бүртгэнэ)\n"
+            "`/irts` — Өнөөдөр ажилласан хүмүүсийг нэрээр нь бүртгэх\n"
             "`/toollogo` — Агуулахын зүйл бүрийн бодит тоог оруулах\n"
             "`/checklist` — Өдрийн ажлын жагсаалт бөглөх\n"
-            "`/irts_tailan sar:2026-12` — Сарын ажилласан цаг (удирдлагын суваг)"
+            "`/tootsoo hagas:16-сарын эцэс` — Хагас сарын ирцийн тооцоо (удирдлагын суваг)"
         ),
         inline=False
     )

@@ -41,8 +41,9 @@ Two-file structure: `bot.py` handles Discord slash commands and `sheets.py` mana
 
 Column indices are defined as module-level constants (`R_ID`, `S_STATUS`, etc.) — use these rather than raw integers when editing `sheets.py`.
 
-## Менежерийн ажил (`/irts`, `/irts_tailan`, `/toollogo`, `/checklist`)
+## Менежерийн ажил (`/irts`, `/tootsoo`, `/toollogo`, `/checklist`)
 
-- `IRTS_SHEET_ID` — `Ирц YYYY-MM` (сар бүр шинэ таб): Ирсэн, Явсан, Салбар, Хэн, Цаг. Тооцоо мөн энд орно (төлөвлөгдөж байна).
+- `IRTS_SHEET_ID` — `Ажилчид` (гараар: нэр, салбар, үүрэг, өдрийн/оройн тогтмол цаг, унаа хоол, данс, идэвхтэй),
+  `Ирц YYYY-MM` (админ `/irts`-аар нэрээр бүртгэнэ), `/tootsoo` → салбар бүрт `{салбар} YYYY-MM (16-31)` таб (7-р сарын Excel-ийн хэлбэр).
 - `TOOLLOGO_SHEET_ID` — `Checklist` (ажлын жагсаалт, гараар), `Checklist YYYY-MM`, `Тооллого YYYY-MM`. Тооллого агуулахыг (үндсэн Sheet) тоолсон тоогоор тавина.
 - Хоосон бол `GOOGLE_REPORT_SHEET_ID` руу бичнэ. Мэдэгдэл `TULGALT_CHANNEL_ID` сувагт очно. Шалгалт: `test_manager.py`.
