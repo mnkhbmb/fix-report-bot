@@ -117,6 +117,7 @@ IRTS_TAB = "Ирц {}"                     # {} = YYYY-MM; админ нэрээ
 IRTS_HEADERS = ["Огноо", "Нэр", "Салбар", "Ээлж", "Цаг", "Унаа хоол", "Бүртгэсэн", "Тайлбар"]
 STAFF_TAB = "Ажилчид"                   # удирдлага гараар засна
 STAFF_HEADERS = ["Нэр", "Салбар", "Үүрэг", "Өдрийн цаг", "Оройн цаг", "Унаа хоол", "Банк", "Данс", "Идэвхтэй"]
+ROLE_TABS = {"Заал": "Заалны ажилчид", "Үйлчлэгч": "Үйлчлэгч эгч нар"}   # тооцоонд салбараар биш үүргээр
 TOOTSOO_TAB = "{} {} ({})"              # салбар бүр тусдаа: "4-муис 2026-12 (16-31)"
 COUNT_TAB = "Тооллого {}"
 COUNT_HEADERS = ["Огноо", "Салбар", "Зүйл", "Бүртгэлд", "Тоолсон", "Зөрүү", "Хэн"]
@@ -177,16 +178,19 @@ def build_tootsoo(staff: list, rows: list, m: int, d0: int, d1: int, per_line: i
     by = {}
     for r in rows:
         by.setdefault((_safe(r, 1), _safe(r, 2).lower()), {}).setdefault(int(_safe(r, 0)[8:10]), []).append(r)
-    people = list(staff)
+    people = [dict(p) for p in staff]
     known = {(p["name"], p["branch"]) for p in people}
     people += [{"name": n, "branch": b, "role": "?", "bank": "", "acct": ""}
                for (n, b) in by if (n, b) not in known]
+    for p in people:   # Excel шиг: заал, үйлчлэгч бүх салбараараа нэг табд, бусад нь салбарын табд
+        p["tab"] = ROLE_TABS.get(p.get("role", ""), p["branch"])
     out = {}
-    for br in dict.fromkeys(p["branch"] for p in people):
+    for br in dict.fromkeys(p["tab"] for p in people):
         grid, totals, blocks = [], [], []   # blocks = (мөр, багана) хүн бүрийн хүснэгтийн зүүн дээд
-        mine = [p for p in people if p["branch"] == br]
-        for role in dict.fromkeys(p.get("role", "") for p in mine):
-            group = [p for p in mine if p.get("role", "") == role]
+        mine = [p for p in people if p["tab"] == br]
+        key = (lambda p: p["branch"]) if br in ROLE_TABS.values() else (lambda p: p.get("role", ""))
+        for role in dict.fromkeys(key(p) for p in mine):
+            group = [p for p in mine if key(p) == role]
             blocks.append(("role", len(grid), 0))
             grid.append([role or "Ажилчид"])
             for i in range(0, len(group), per_line):

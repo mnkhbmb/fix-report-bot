@@ -44,6 +44,6 @@ Column indices are defined as module-level constants (`R_ID`, `S_STATUS`, etc.) 
 ## Менежерийн ажил (`/irts`, `/tootsoo`, `/toollogo`, `/checklist`)
 
 - `IRTS_SHEET_ID` — `Ажилчид` (гараар: нэр, салбар, үүрэг, өдрийн/оройн тогтмол цаг, унаа хоол, данс, идэвхтэй),
-  `Ирц YYYY-MM` (админ `/irts`-аар нэрээр бүртгэнэ), `/tootsoo` → салбар бүрт `{салбар} YYYY-MM (16-31)` таб (7-р сарын Excel-ийн хэлбэр).
+  `Ирц YYYY-MM` (админ `/irts`-аар нэрээр бүртгэнэ), `/tootsoo` → салбар бүрт `{салбар} YYYY-MM (16-31)` таб, заал/үйлчлэгч `Заалны ажилчид`, `Үйлчлэгч эгч нар` табд салбараараа (7-р сарын Excel-ийн хэлбэр).
 - `TOOLLOGO_SHEET_ID` — `Checklist` (ажлын жагсаалт, гараар), `Checklist YYYY-MM`, `Тооллого YYYY-MM`. Тооллого агуулахыг (үндсэн Sheet) тоолсон тоогоор тавина.
 - Хоосон бол `GOOGLE_REPORT_SHEET_ID` руу бичнэ. Мэдэгдэл `TULGALT_CHANNEL_ID` сувагт очно. Шалгалт: `test_manager.py`.
