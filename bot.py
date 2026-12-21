@@ -718,19 +718,20 @@ def _branch_ok(name: str) -> bool:
 
 
 @client.tree.command(name="ajiltan_nemeh", description="Ирц: энэ салбарт шинэ ажилтан нэмэх")
-@app_commands.describe(ner="Нэр", uureg="Үүрэг", udur_tsag="Өдрийн ээлжийн цаг (байхгүй бол 0)",
-                       oroi_tsag="Оройн ээлжийн цаг (байхгүй бол 0)", unaa_hool="Унаа хоол ₮ (хоосон бол салбарынх)")
-@app_commands.choices(uureg=[app_commands.Choice(name=x, value=x) for x in ("Админ", "Заал", "Үйлчлэгч", "Тогооч")])
+@app_commands.describe(ner="Нэр", uureg="Үүрэг", eelj="Ээлж", tsag="Нэг ээлжийн цаг (жишээ нь 10)",
+                       unaa_hool="Унаа хоол ₮ (хоосон бол салбарынх)")
+@app_commands.choices(uureg=[app_commands.Choice(name=x, value=x) for x in ("Админ", "Заал", "Үйлчлэгч", "Тогооч")],
+                      eelj=[app_commands.Choice(name=x, value=x) for x in ("Өдөр", "Орой")])
 async def ajiltan_nemeh_cmd(interaction: discord.Interaction, ner: str, uureg: app_commands.Choice[str],
-                            udur_tsag: app_commands.Range[float, 0.0, 24.0] = 0,
-                            oroi_tsag: app_commands.Range[float, 0.0, 24.0] = 0,
+                            eelj: app_commands.Choice[str], tsag: app_commands.Range[float, 1.0, 24.0],
                             unaa_hool: app_commands.Range[int, 0, 100000] = 0):
+    # ponytail: өдөр+орой хоёулаа гардаг хүний нөгөө цагийг Sheet-д гараар
     branch, ner = interaction.channel.name, ner.strip()
+    udur_tsag, oroi_tsag = (tsag, 0) if eelj.value == "Өдөр" else (0, tsag)
     if not _branch_ok(branch):
         return await interaction.response.send_message("❌ Салбарын сувагт бичнэ үү.", ephemeral=True)
-    if not ner or not (udur_tsag or oroi_tsag):
-        return await interaction.response.send_message("❌ Нэр, өдрийн эсвэл оройн цагийн аль нэгийг бөглөнө үү.",
-                                                       ephemeral=True)
+    if not ner:
+        return await interaction.response.send_message("❌ Нэрээ бичнэ үү.", ephemeral=True)
     await interaction.response.defer()
     r = await db(client.sheets.add_staff, branch, ner, uureg.value, udur_tsag, oroi_tsag, unaa_hool)
     hrs = " / ".join(f"{k} {v:g}ц" for k, v in (("Өдөр", udur_tsag), ("Орой", oroi_tsag)) if v)
