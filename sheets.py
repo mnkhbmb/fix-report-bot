@@ -114,9 +114,9 @@ SWAP_HEADERS = ["Огноо", "Салбар", "Зүйл", "Тоо", "Шалтг�
 IRTS_SHEET_ID = os.environ.get("IRTS_SHEET_ID") or REPORT_SHEET_ID
 TOOLLOGO_SHEET_ID = os.environ.get("TOOLLOGO_SHEET_ID") or REPORT_SHEET_ID
 IRTS_TAB = "Ирц {}"                     # {} = YYYY-MM; админ нэрээр нь бүртгэнэ
-IRTS_HEADERS = ["Огноо", "Нэр", "Салбар", "Ээлж", "Цаг", "Унаа хоол", "Бүртгэсэн", "Тайлбар"]
+IRTS_HEADERS = ["Огноо", "Нэр", "Салбар", "Ээлж", "Цаг", "Цагийн үнэлгээ", "Бүртгэсэн", "Тайлбар"]
 STAFF_TAB = "Ажилчид"                   # удирдлага гараар засна
-STAFF_HEADERS = ["Нэр", "Салбар", "Үүрэг", "Өдрийн цаг", "Оройн цаг", "Унаа хоол", "Банк", "Данс", "Идэвхтэй"]
+STAFF_HEADERS = ["Нэр", "Салбар", "Үүрэг", "Өдрийн цаг", "Оройн цаг", "Цагийн үнэлгээ", "Банк", "Данс", "Идэвхтэй"]
 ROLE_TABS = {"Заал": "Заалны ажилчид", "Үйлчлэгч": "Үйлчлэгч эгч нар"}   # тооцоонд салбараар биш үүргээр
 TOOTSOO_TAB = "{} {} ({})"              # салбар бүр тусдаа: "4-муис 2026-12 (16-31)"
 COUNT_TAB = "Тооллого {}"
@@ -174,7 +174,7 @@ def _fmt(x) -> str:
 
 def build_tootsoo(staff: list, rows: list, m: int, d0: int, d1: int, per_line: int = 4) -> dict:
     """Excel-ийн хэлбэр → {салбар: (grid, totals)}. Таб доторх бүлэг = үүрэг (Админ, Заал…),
-    хүн бүр 3 багана (өдөр | унаа хоол | цаг) + хоосон багана. Ажилчид-д байхгүй нэрийг бас гаргана."""
+    хүн бүр 3 багана (өдөр | цагийн үнэлгээ | цаг), Нийт = Σ үнэлгээ×цаг + хоосон багана. Ажилчид-д байхгүй нэрийг бас гаргана."""
     by = {}
     for r in rows:
         by.setdefault((_safe(r, 1), _safe(r, 2).lower()), {}).setdefault(int(_safe(r, 0)[8:10]), []).append(r)
@@ -200,18 +200,18 @@ def build_tootsoo(staff: list, rows: list, m: int, d0: int, d1: int, per_line: i
                     blocks.append(("person", len(grid), j * 4))
                     days = by.get((p["name"], p["branch"]), {})
                     top += ["", p.get("bank", ""), p.get("acct", ""), ""]
-                    head += [p["name"], "унаа хоол", "гарсан цаг", ""]
-                    meal = hrs = 0.0
+                    head += [p["name"], "цагийн үнэлгээ", "гарсан цаг", ""]
+                    pay = hrs = 0.0
                     for k, d in enumerate(range(d0, d1 + 1)):
                         rs = days.get(d)
                         if rs:   # нэг өдөр хэд хэдэн мөр бол нийлүүлнэ: "12,21 Өдөр+Нэмэлт"
-                            mv, hv = sum(_num(_safe(r, 5)) for r in rs), sum(_num(_safe(r, 4)) for r in rs)
-                            meal += mv; hrs += hv
+                            mv, hv = _num(_safe(rs[0], 5)), sum(_num(_safe(r, 4)) for r in rs)
+                            pay += sum(_num(_safe(r, 5)) * _num(_safe(r, 4)) for r in rs); hrs += hv
                             body[k] += [f"{m},{d} " + "+".join(_safe(r, 3) for r in rs), _fmt(mv), _fmt(hv), ""]
                         else:
                             body[k] += ["", "", "", ""]
-                    foot += ["Нийт", _fmt(meal), _fmt(hrs), ""]
-                    totals.append({"name": p["name"], "days": len(days), "meal": meal, "hours": hrs})
+                    foot += ["Нийт", _fmt(pay), _fmt(hrs), ""]
+                    totals.append({"name": p["name"], "days": len(days), "pay": pay, "hours": hrs})
                 grid += [top, head] + body + [foot, []]
         out[br] = (grid, totals, blocks)
     return out
@@ -676,16 +676,16 @@ class SheetsClient:
                 continue
             num = lambda v: float(v.replace(",", "")) if re.fullmatch(r"[\d.,]+", v) else 0
             out.append({"name": r[0], "branch": r[1].lower(), "role": r[2], "day": num(r[3]), "night": num(r[4]),
-                        "meal": num(r[5]), "bank": r[6], "acct": r[7], "left": r[8] == "0"})
+                        "rate": num(r[5]), "bank": r[6], "acct": r[7], "left": r[8] == "0"})
         return out
 
-    def add_staff(self, branch: str, name: str, role: str, day: float, night: float, meal: float = 0) -> str:
+    def add_staff(self, branch: str, name: str, role: str, day: float, night: float, rate: float = 0) -> str:
         """Ажилчид табд нэмнэ → "added" | "back" (гарсан хүнийг буцааж идэвхжүүлсэн) | "exists"."""
         branch = branch.lower()
-        if not meal:   # салбарын ихэнх хүний унаа хоол
-            meals = [p["meal"] for p in self.get_staff(branch) if p["meal"]]
-            meal = max(set(meals), key=meals.count) if meals else 7000
-        vals = [branch, role, _fmt(day) if day else "", _fmt(night) if night else "", _fmt(meal)]
+        if not rate:   # салбарын ихэнх хүний цагийн үнэлгээ
+            rates = [p["rate"] for p in self.get_staff(branch) if p["rate"]]
+            rate = max(set(rates), key=rates.count) if rates else 7000
+        vals = [branch, role, _fmt(day) if day else "", _fmt(night) if night else "", _fmt(rate)]
         for n, r in enumerate(self._get_rows(STAFF_TAB, IRTS_SHEET_ID)[1:], start=2):
             if _safe(r, 0).strip() == name and _safe(r, 1).strip().lower() == branch:
                 if _safe(r, 8).strip() != "0":
@@ -708,10 +708,10 @@ class SheetsClient:
         return out
 
     def irts_extra(self, people: list, hours: float, where: str, by: str) -> list:
-        """Нэмэлт цаг: хүний өөрийн салбарт "Нэмэлт" мөр (унаа хоолгүй), хаана хийснийг Тайлбарт."""
+        """Нэмэлт цаг: хүний өөрийн салбарт "Нэмэлт" мөр (өөрийн цагийн үнэлгээгээр), хаана хийснийг Тайлбарт."""
         tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID)
         for p in people:
-            self._append_row(tab, [_now()[:10], p["name"], p["branch"], "Нэмэлт", _fmt(hours), "", by, where],
+            self._append_row(tab, [_now()[:10], p["name"], p["branch"], "Нэмэлт", _fmt(hours), _fmt(p["rate"]), by, where],
                              IRTS_SHEET_ID)
         return [p["name"] for p in people]
 
@@ -727,7 +727,7 @@ class SheetsClient:
             if (today, p["name"], b.lower(), shift) in seen:
                 skipped.append(p["name"]); continue
             hours = p["night"] if shift == "Орой" else p["day"]
-            self._append_row(tab, [today, p["name"], b, shift, _fmt(hours), _fmt(p["meal"]), by],
+            self._append_row(tab, [today, p["name"], b, shift, _fmt(hours), _fmt(p["rate"]), by],
                              IRTS_SHEET_ID)
             added.append(f"{p['name']} ({shift}, {_fmt(hours)}ц)")
         return {"added": added, "skipped": skipped}
@@ -757,7 +757,7 @@ class SheetsClient:
         return res
 
     def _style_tootsoo(self, sid: int, blocks: list, ndays: int):
-        """Зураг шиг: хүн бүр тусдаа цэнхэр хүснэгт, толгой/нийт мөр тод, унаа хоол ₮."""
+        """Зураг шиг: хүн бүр тусдаа цэнхэр хүснэгт, толгой/нийт мөр тод, үнэлгээ/цалин ₮."""
         LIGHT, DARK = (0.79, 0.85, 0.97), (0.43, 0.62, 0.92)
 
         def cell(r0, r1, c0, c1, fmt, fields):

@@ -719,12 +719,12 @@ def _branch_ok(name: str) -> bool:
 
 @client.tree.command(name="ajiltan_nemeh", description="Ирц: энэ салбарт шинэ ажилтан нэмэх")
 @app_commands.describe(ner="Нэр", uureg="Үүрэг", eelj="Ээлж", tsag="Нэг ээлжийн цаг (жишээ нь 10)",
-                       unaa_hool="Унаа хоол ₮ (хоосон бол салбарынх)")
+                       unelgee="Цагийн үнэлгээ ₮ (хоосон бол салбарынх)")
 @app_commands.choices(uureg=[app_commands.Choice(name=x, value=x) for x in ("Админ", "Заал", "Үйлчлэгч", "Тогооч")],
                       eelj=[app_commands.Choice(name=x, value=x) for x in ("Өдөр", "Орой")])
 async def ajiltan_nemeh_cmd(interaction: discord.Interaction, ner: str, uureg: app_commands.Choice[str],
                             eelj: app_commands.Choice[str], tsag: app_commands.Range[float, 1.0, 24.0],
-                            unaa_hool: app_commands.Range[int, 0, 100000] = 0):
+                            unelgee: app_commands.Range[int, 0, 100000] = 0):
     # ponytail: өдөр+орой хоёулаа гардаг хүний нөгөө цагийг Sheet-д гараар
     branch, ner = interaction.channel.name, ner.strip()
     udur_tsag, oroi_tsag = (tsag, 0) if eelj.value == "Өдөр" else (0, tsag)
@@ -733,7 +733,7 @@ async def ajiltan_nemeh_cmd(interaction: discord.Interaction, ner: str, uureg: a
     if not ner:
         return await interaction.response.send_message("❌ Нэрээ бичнэ үү.", ephemeral=True)
     await interaction.response.defer()
-    r = await db(client.sheets.add_staff, branch, ner, uureg.value, udur_tsag, oroi_tsag, unaa_hool)
+    r = await db(client.sheets.add_staff, branch, ner, uureg.value, udur_tsag, oroi_tsag, unelgee)
     hrs = " / ".join(f"{k} {v:g}ц" for k, v in (("Өдөр", udur_tsag), ("Орой", oroi_tsag)) if v)
     msg = {"added": f"✅ **{ner}** ({uureg.value} · {hrs}) `{branch}`-д нэмэгдлээ.",
            "back": f"✅ **{ner}** буцаж ирлээ ({uureg.value} · {hrs}) `{branch}`.",
@@ -838,7 +838,7 @@ async def tootsoo_cmd(interaction: discord.Interaction, hagas: app_commands.Choi
         return await interaction.followup.send("📋 Ажилчид болон ирцийн бүртгэл алга.")
     embed = discord.Embed(title=f"📋 Ирцийн тооцоо — {sar} ({hagas.name})", color=0x3498DB)
     for tab, totals in list(res.items())[:25]:
-        lines = [f"• {t['name']} — {t['days']} өдөр · `{t['hours']:g}ц` · `{t['meal']:,.0f}₮`" for t in totals]
+        lines = [f"• {t['name']} — {t['days']} өдөр · `{t['hours']:g}ц` · `{t['pay']:,.0f}₮`" for t in totals]
         embed.add_field(name=f"🏢 {tab}", value="\n".join(lines)[:1024] or "—", inline=False)
     embed.set_footer(text="Дэлгэрэнгүй нь Ирц Sheet-ийн салбар бүрийн табд")
     await interaction.followup.send(embed=embed)
