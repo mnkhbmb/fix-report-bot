@@ -655,7 +655,7 @@ class IrtsView(ui.View):
     @ui.button(label="Ирлээ", emoji="✅", style=discord.ButtonStyle.success)
     async def came(self, interaction: discord.Interaction, _):
         await interaction.response.defer()
-        r = await db(client.sheets.irts_in, self.branch, str(interaction.user))
+        r = await db(client.sheets.irts_in, self.branch, interaction.user.display_name, str(interaction.user.id))
         if r["already"]:
             return await interaction.edit_original_response(
                 content=f"ℹ Та {r['in']}-д **{r['branch']}**-д ирсэн гэж бүртгэгдсэн байна. Явахдаа 🏁 дарна уу.", view=None)
@@ -667,7 +667,7 @@ class IrtsView(ui.View):
     @ui.button(label="Явлаа", emoji="🏁", style=discord.ButtonStyle.secondary)
     async def left(self, interaction: discord.Interaction, _):
         await interaction.response.defer()
-        r = await db(client.sheets.irts_out, str(interaction.user))
+        r = await db(client.sheets.irts_out, str(interaction.user.id))
         if not r:
             return await interaction.edit_original_response(
                 content="❌ Ирсэн бүртгэл олдсонгүй. Эхлээд ✅ Ирлээ дарна уу.", view=None)

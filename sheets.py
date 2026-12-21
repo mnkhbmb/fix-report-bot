@@ -114,7 +114,7 @@ SWAP_HEADERS = ["Огноо", "Салбар", "Зүйл", "Тоо", "Шалтг�
 IRTS_SHEET_ID = os.environ.get("IRTS_SHEET_ID") or REPORT_SHEET_ID
 TOOLLOGO_SHEET_ID = os.environ.get("TOOLLOGO_SHEET_ID") or REPORT_SHEET_ID
 IRTS_TAB = "Ирц {}"                     # {} = YYYY-MM
-IRTS_HEADERS = ["Ирсэн", "Явсан", "Салбар", "Хэн", "Цаг"]   # нэг мөр = нэг ирэлт
+IRTS_HEADERS = ["Ирсэн", "Явсан", "Салбар", "Хэн", "Цаг", "Discord ID"]   # нэг мөр = нэг ирэлт; Хэн = nickname
 COUNT_TAB = "Тооллого {}"
 COUNT_HEADERS = ["Огноо", "Салбар", "Зүйл", "Бүртгэлд", "Тоолсон", "Зөрүү", "Хэн"]
 TAB_CHECK = "Checklist"                 # удирдлага ажлуудаа энд бичнэ (сар солигдохгүй)
@@ -605,7 +605,7 @@ class SheetsClient:
         self._ensure_tab(tab, headers, sheet_id)
         return tab
 
-    def _open_irts(self, who: str):
+    def _open_irts(self, uid: str):
         """Тухайн хүний явсан цаггүй сүүлийн мөр — энэ сар, эсвэл өмнөх сар (сарын заагийн шөнө)."""
         this = datetime.strptime(_now()[:7], "%Y-%m")
         prev = (this - timedelta(days=1)).strftime("%Y-%m")
@@ -613,21 +613,21 @@ class SheetsClient:
             tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, m)
             rows = self._get_rows(tab, IRTS_SHEET_ID)
             for i in range(len(rows) - 1, 0, -1):
-                if _safe(rows[i], 3) == who and not _safe(rows[i], 1):
+                if _safe(rows[i], 5) == uid and not _safe(rows[i], 1):
                     return tab, i + 1, rows[i]
         return None, None, None
 
-    def irts_in(self, branch: str, who: str) -> dict:
-        _, n, r = self._open_irts(who)
+    def irts_in(self, branch: str, who: str, uid: str) -> dict:
+        _, n, r = self._open_irts(uid)
         if n:
             return {"already": True, "in": r[0], "branch": _safe(r, 2)}
         now = _now()
         tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID)
-        self._append_row(tab, [now, "", branch, who, ""], IRTS_SHEET_ID)
+        self._append_row(tab, [now, "", branch, who, "", uid], IRTS_SHEET_ID)
         return {"already": False, "in": now, "branch": branch}
 
-    def irts_out(self, who: str) -> Optional[dict]:
-        tab, n, r = self._open_irts(who)
+    def irts_out(self, uid: str) -> Optional[dict]:
+        tab, n, r = self._open_irts(uid)
         if not n:
             return None
         now = _now()
