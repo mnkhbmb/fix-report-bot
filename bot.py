@@ -722,8 +722,8 @@ def _branch_ok(name: str) -> bool:
                        oroi_tsag="Оройн ээлжийн цаг (байхгүй бол 0)", unaa_hool="Унаа хоол ₮ (хоосон бол салбарынх)")
 @app_commands.choices(uureg=[app_commands.Choice(name=x, value=x) for x in ("Админ", "Заал", "Үйлчлэгч", "Тогооч")])
 async def ajiltan_nemeh_cmd(interaction: discord.Interaction, ner: str, uureg: app_commands.Choice[str],
-                            udur_tsag: app_commands.Range[float, 0, 24] = 0,
-                            oroi_tsag: app_commands.Range[float, 0, 24] = 0,
+                            udur_tsag: app_commands.Range[float, 0.0, 24.0] = 0,
+                            oroi_tsag: app_commands.Range[float, 0.0, 24.0] = 0,
                             unaa_hool: app_commands.Range[int, 0, 100000] = 0):
     branch, ner = interaction.channel.name, ner.strip()
     if not _branch_ok(branch):
@@ -802,7 +802,7 @@ async def _branch_ac(interaction: discord.Interaction, current: str):
 @app_commands.describe(tsag="Хэдэн цаг", salbar="Өөр салбарын хүн бол тэр салбар (хоосон бол энэ суваг)",
                        tailbar="Юу хийсэн / хаана (заавал биш)")
 @app_commands.autocomplete(salbar=_branch_ac)
-async def nemelt_cmd(interaction: discord.Interaction, tsag: app_commands.Range[float, 0.5, 24],
+async def nemelt_cmd(interaction: discord.Interaction, tsag: app_commands.Range[float, 0.5, 24.0],
                      salbar: str = "", tailbar: str = ""):
     here = interaction.channel.name
     if not _branch_ok(here):
