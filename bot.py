@@ -14,7 +14,7 @@ import os
 import re
 import time
 from dotenv import load_dotenv
-from sheets import SheetsClient, db
+from sheets import SheetsClient, db, AGU_CATS
 import asyncio
 from datetime import datetime, timedelta, timezone, time as dtime
 from discord.ext import tasks
@@ -365,12 +365,15 @@ async def aguulakh_cmd(interaction: discord.Interaction):
 @app_commands.describe(
     item="Зүйлийн нэр (жш: mouse, keyboard, чихэвч)",
     qty="Тоо (хасах бол сөрөг тоо)",
-    notes="Тэмдэглэл (заавал биш)"
+    notes="Тэмдэглэл (заавал биш)",
+    angilal="Ангилал (шинэ зүйлд)"
 )
-async def stock_add_cmd(interaction: discord.Interaction, item: str, qty: int, notes: str = ""):
+@app_commands.choices(angilal=[app_commands.Choice(name=c, value=c) for c in AGU_CATS])
+async def stock_add_cmd(interaction: discord.Interaction, item: str, qty: int, notes: str = "",
+                        angilal: app_commands.Choice[str] | None = None):
     await interaction.response.defer()
     branch = interaction.channel.name
-    result = await db(client.sheets.adjust_stock, branch, item, qty, notes)
+    result = await db(client.sheets.adjust_stock, branch, item, qty, notes, angilal.value if angilal else "")
 
     action = "нэмэгдэв" if qty >= 0 else "хасагдав"
     embed = discord.Embed(
@@ -892,12 +895,16 @@ class CountView(ui.View):
 
 
 @client.tree.command(name="toollogo", description="Агуулахын тооллого: зүйл бүрийн бодит тоог оруулах")
-async def toollogo_cmd(interaction: discord.Interaction):
+@app_commands.describe(angilal="Зөвхөн энэ ангиллыг тоолох (хоосон бол бүгд)")
+@app_commands.choices(angilal=[app_commands.Choice(name=c, value=c) for c in AGU_CATS])
+async def toollogo_cmd(interaction: discord.Interaction, angilal: app_commands.Choice[str] | None = None):
     await interaction.response.defer(ephemeral=True)
     branch = interaction.channel.name
-    items = await db(client.sheets.get_aguulakh, branch)
+    items = await db(client.sheets.get_aguulakh, branch, angilal.value if angilal else "")
     if not items:
-        return await interaction.followup.send("📦 Агуулах хоосон. `/stock_add`-аар зүйл нэмнэ үү.", ephemeral=True)
+        return await interaction.followup.send(
+            f"📦 {'`' + angilal.value + '` ангилалд' if angilal else 'Агуулахад'} зүйл алга. "
+            "`/stock_add`-аар нэмнэ үү.", ephemeral=True)
     v = CountView(branch, items)
     await interaction.followup.send(v.label(), view=v, ephemeral=True)
 

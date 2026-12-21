@@ -106,7 +106,8 @@ TOO_HEADERS = [
 ]
 # Салбарт нэг tab, доор нь ээлж бүрийн блок дараалж (нягтлангийн зураг шиг)
 SHIFTS = ["Өглөө", "Орой", "Бүтэн гараа"]
-AGU_HEADERS = ["Зүйл", "Тоо", "Сүүлд шинэчилсэн", "Тэмдэглэл"]
+AGU_HEADERS = ["Зүйл", "Тоо", "Сүүлд шинэчилсэн", "Тэмдэглэл", "Ангилал"]
+AGU_CATS = ["Гал тогоо", "Mouse keyboard", "Цэвэрлэгээ"]
 SWAP_HEADERS = ["Огноо", "Салбар", "Зүйл", "Тоо", "Шалтгаан", "Бүртгэсэн"]
 
 # ── Менежерийн ажил: ирц, тооллого, checklist ──
@@ -139,7 +140,7 @@ S_ID, S_BRANCH, S_BY, S_DATE, S_STATUS, S_REC_BY, S_REC_DATE, S_NOTES = range(8)
 T_DATE, T_WORKER, T_CASH, T_ZARDAL, T_NOTES, T_QPAY, T_KART, T_TOTAL, T_BY = range(9)
 
 # Агуулах баганы индекс
-A_ITEM, A_QTY, A_UPDATED, A_NOTES = range(4)
+A_ITEM, A_QTY, A_UPDATED, A_NOTES, A_CAT = range(5)
 
 
 def _now() -> str:
@@ -588,14 +589,14 @@ class SheetsClient:
 
     # ── Агуулах ──────────────────────────────────────────────────────────────
 
-    def get_aguulakh(self, branch: str) -> list[dict]:
-        """Тухайн салбарын агуулах дахь бүх зүйлс."""
+    def get_aguulakh(self, branch: str, cat: str = "") -> list[dict]:
+        """Тухайн салбарын агуулах дахь зүйлс (cat өгвөл тэр ангиллынх)."""
         tab = f"{AGU_PREFIX}{branch}"
         self._ensure_tab(tab, AGU_HEADERS, REPORT_SHEET_ID)
         rows = self._get_rows(tab, REPORT_SHEET_ID)
         result = []
         for row in rows[1:]:
-            if not row or not _safe(row, A_ITEM):
+            if not row or not _safe(row, A_ITEM) or (cat and _safe(row, A_CAT).strip() != cat):
                 continue
             try:
                 qty = int(_safe(row, A_QTY) or 0)
@@ -605,14 +606,15 @@ class SheetsClient:
                 "item":    _safe(row, A_ITEM),
                 "qty":     qty,
                 "updated": _safe(row, A_UPDATED),
-                "notes":   _safe(row, A_NOTES)
+                "notes":   _safe(row, A_NOTES),
+                "cat":     _safe(row, A_CAT),
             })
         return result
 
     def adjust_stock(self, branch: str, item: str, delta: int,
-                     notes: str = "") -> dict:
+                     notes: str = "", cat: str = "") -> dict:
         """
-        Агуулах дахь зүйлийн тоог нэмэх/хасах.
+        Агуулах дахь зүйлийн тоог нэмэх/хасах (cat өгвөл ангиллыг нь тавина).
         delta > 0 — нэмнэ, delta < 0 — хасна.
         Зүйл байхгүй бол шинээр үүсгэнэ.
         """
@@ -632,11 +634,13 @@ class SheetsClient:
                 self._update_cell(tab, i, "C", now, REPORT_SHEET_ID)
                 if notes:
                     self._update_cell(tab, i, "D", notes, REPORT_SHEET_ID)
+                if cat:
+                    self._update_cell(tab, i, "E", cat, REPORT_SHEET_ID)
                 return {"item": item, "old_qty": cur, "new_qty": new_qty, "created": False}
 
         # Шинэ зүйл
         new_qty = max(0, delta)
-        self._append_row(tab, [item, str(new_qty), now, notes], REPORT_SHEET_ID)
+        self._append_row(tab, [item, str(new_qty), now, notes, cat], REPORT_SHEET_ID)
         return {"item": item, "old_qty": 0, "new_qty": new_qty, "created": True}
 
     def record_swap(self, branch: str, item: str, qty: int,
