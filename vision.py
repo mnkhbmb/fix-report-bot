@@ -4,7 +4,7 @@ import json
 import os
 import re
 
-MODEL = "claude-opus-5-5"
+MODEL = "claude-haiku-5-5"   # ponytail: хямд; буруу тоолбол claude-sonnet-5-5
 MAX_BYTES = 5 * 1024 * 1024   # Claude API: нэг зураг 5MB хүртэл
 
 PROMPT = """Энэ бол агуулахын зураг. Зураг дээрх зүйлсийг тоол.
@@ -39,7 +39,7 @@ def parse(text: str, names: list) -> tuple[dict, list]:
 async def count_photo(img: bytes, media_type: str, names: list) -> tuple[dict, list]:
     import anthropic
     resp = await anthropic.AsyncAnthropic().messages.create(
-        model=MODEL, max_tokens=8000, thinking={"type": "adaptive"},
+        model=MODEL, max_tokens=4000,
         messages=[{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": media_type,
                                          "data": base64.standard_b64encode(img).decode()}},
