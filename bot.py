@@ -38,6 +38,10 @@ REPAIR_CHANNELS = {
     if c.strip()
 }
 
+
+async def _branch_ac(interaction: discord.Interaction, current: str):
+    return [app_commands.Choice(name=b, value=b) for b in sorted(REPAIR_CHANNELS) if current.lower() in b][:25]
+
 # Зөвхөн эдгээр салбарын сувгуудад л "/haalt ашигла" гэж сануулна (allow-list).
 # .env-д HAALT_CHANNELS-ээр өөрчилж болно (таслалаар). Хоосон бол доорх default.
 _DEFAULT_HAALT_CHANNELS = "түмэн,4-муис,3-peace,4-ps,5-paradise,9-суис,10-цирк"
@@ -367,13 +371,17 @@ async def aguulakh_cmd(interaction: discord.Interaction):
     item="Зүйлийн нэр (жш: mouse, keyboard, чихэвч)",
     qty="Тоо (хасах бол сөрөг тоо)",
     notes="Тэмдэглэл (заавал биш)",
-    angilal="Ангилал (шинэ зүйлд)"
+    angilal="Ангилал (шинэ зүйлд)",
+    salbar="Салбар (хоосон бол энэ суваг; тооллогын сувагт заавал)"
 )
 @app_commands.choices(angilal=[app_commands.Choice(name=c, value=c) for c in AGU_CATS])
+@app_commands.autocomplete(salbar=_branch_ac)
 async def stock_add_cmd(interaction: discord.Interaction, item: str, qty: int, notes: str = "",
-                        angilal: app_commands.Choice[str] | None = None):
+                        angilal: app_commands.Choice[str] | None = None, salbar: str = ""):
+    branch = (salbar.strip() or interaction.channel.name).lower()
+    if not _branch_ok(branch):
+        return await interaction.response.send_message("❌ `salbar`-аас салбараа сонгоно уу.", ephemeral=True)
     await interaction.response.defer()
-    branch = interaction.channel.name
     result = await db(client.sheets.adjust_stock, branch, item, qty, notes, angilal.value if angilal else "")
 
     action = "нэмэгдэв" if qty >= 0 else "хасагдав"
@@ -510,6 +518,7 @@ class HaaltModal(ui.Modal, title="🧮 Ээлжийн хаалт"):
             print("tulgalt error:", e)
 
 
+TOOLLOGO_CHANNEL_ID = _int_env("TOOLLOGO_CHANNEL_ID")   # тооллого зөвхөн энэ сувагт (хоосон бол салбарын сувагт)
 TULGALT_CHANNEL_ID = _int_env("TULGALT_CHANNEL_ID")   # удирдлагын суваг; хоосон бол тулгалт хийхгүй
 TULGALT_TOLERANCE = 1000   # ₮ — үүнээс бага зөрүүг таарсан гэж үзнэ
 
@@ -799,10 +808,6 @@ class ExtraView(ui.View):
                                         f"· {self.where} · {interaction.user.display_name}")
 
 
-async def _branch_ac(interaction: discord.Interaction, current: str):
-    return [app_commands.Choice(name=b, value=b) for b in sorted(REPAIR_CHANNELS) if current.lower() in b][:25]
-
-
 @client.tree.command(name="nemelt", description="Ирц: нэмэлт цаг (илүү цаг, өөр газар ажилласан)")
 @app_commands.describe(tsag="Хэдэн цаг", salbar="Өөр салбарын хүн бол тэр салбар (хоосон бол энэ суваг)",
                        tailbar="Юу хийсэн / хаана (заавал биш)")
@@ -899,13 +904,20 @@ class CountView(ui.View):
 
 
 @client.tree.command(name="toollogo", description="Агуулахын тооллого: зүйл бүрийн бодит тоог оруулах")
-@app_commands.describe(angilal="Зөвхөн энэ ангиллыг тоолох (хоосон бол бүгд)",
+@app_commands.describe(salbar="Аль салбарын агуулах", angilal="Зөвхөн энэ ангиллыг тоолох (хоосон бол бүгд)",
                        zurag="Агуулахын зураг — тоог нь таньж бөглөнө (та шалгаад засна)")
 @app_commands.choices(angilal=[app_commands.Choice(name=c, value=c) for c in AGU_CATS])
-async def toollogo_cmd(interaction: discord.Interaction, angilal: app_commands.Choice[str] | None = None,
-                       zurag: discord.Attachment | None = None):
+@app_commands.autocomplete(salbar=_branch_ac)
+async def toollogo_cmd(interaction: discord.Interaction, salbar: str,
+                       angilal: app_commands.Choice[str] | None = None, zurag: discord.Attachment | None = None):
+    if TOOLLOGO_CHANNEL_ID and interaction.channel_id != TOOLLOGO_CHANNEL_ID:
+        return await interaction.response.send_message(f"❌ Тооллогыг <#{TOOLLOGO_CHANNEL_ID}> сувагт хийнэ.",
+                                                       ephemeral=True)
+    branch = salbar.strip().lower()
+    if not _branch_ok(branch):
+        return await interaction.response.send_message(f"❌ `{salbar}` салбар алга. Жагсаалтаас сонгоно уу.",
+                                                       ephemeral=True)
     await interaction.response.defer(ephemeral=True)
-    branch = interaction.channel.name
     items = await db(client.sheets.get_aguulakh, branch, angilal.value if angilal else "")
     if not items:
         return await interaction.followup.send(
@@ -1059,7 +1071,7 @@ async def help_cmd(interaction: discord.Interaction):
             "`/nemelt` — Нэмэлт цаг (илүү цаг, өөр газар ажилласан)\n"
             "`/ajiltan_nemeh` — Шинэ ажилтан нэмэх (банк, дансыг Sheet-д)\n"
             "`/ajiltan_garsan` — Гарсан ажилтныг жагсаалтаас хасах\n"
-            "`/toollogo` — Агуулахын зүйл бүрийн бодит тоог оруулах\n"
+            "`/toollogo salbar:` — Агуулахын тооллого (тооллогын сувагт, зураг явуулж болно)\n"
             "`/checklist` — Өдрийн ажлын жагсаалт бөглөх\n"
             "`/tootsoo hagas:16-сарын эцэс` — Хагас сарын ирцийн тооцоо (удирдлагын суваг)"
         ),
