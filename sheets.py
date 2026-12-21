@@ -693,6 +693,16 @@ class SheetsClient:
         self._append_row(STAFF_TAB, [name] + vals + ["", "", "1"], IRTS_SHEET_ID)
         return "added"
 
+    def staff_leave(self, branch: str, names: list) -> list:
+        """Гарсан: Идэвхтэй = 0 (мөр, данс хадгалагдана)."""
+        out = []
+        for n, r in enumerate(self._get_rows(STAFF_TAB, IRTS_SHEET_ID)[1:], start=2):
+            if (_safe(r, 0).strip() in names and _safe(r, 1).strip().lower() == branch.lower()
+                    and _safe(r, 8).strip() != "0"):
+                self._update_cell(STAFF_TAB, n, "I", "0", IRTS_SHEET_ID)
+                out.append(_safe(r, 0).strip())
+        return out
+
     def irts_extra(self, people: list, hours: float, where: str, by: str) -> list:
         """Нэмэлт цаг: хүний өөрийн салбарт "Нэмэлт" мөр (унаа хоолгүй), хаана хийснийг Тайлбарт."""
         tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID)

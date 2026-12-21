@@ -742,6 +742,38 @@ async def ajiltan_nemeh_cmd(interaction: discord.Interaction, ner: str, uureg: a
     await interaction.followup.send(msg)
 
 
+class LeaveView(ui.View):
+    def __init__(self, branch: str, staff: list):
+        super().__init__(timeout=900)
+        self.branch = branch
+        sel = ui.Select(placeholder="Гарсан хүн(үүд)", min_values=1, max_values=len(staff),
+                        options=[discord.SelectOption(label=p["name"][:100], description=p["role"] or None,
+                                                      value=p["name"][:100]) for p in staff])
+        sel.callback = self.on_pick
+        self.sel = sel
+        self.add_item(sel)
+
+    async def on_pick(self, interaction: discord.Interaction):
+        await interaction.response.edit_message(content="⏳ …", view=None)
+        names = await db(client.sheets.staff_leave, self.branch, list(self.sel.values))
+        msg = f"👋 **Гарсан** `{self.branch}`: {', '.join(names)} · {interaction.user.display_name}"
+        await interaction.followup.send(msg)
+        await to_mgmt(msg)
+
+
+@client.tree.command(name="ajiltan_garsan", description="Ирц: гарсан ажилтныг тэмдэглэх (жагсаалтаас хасна)")
+async def ajiltan_garsan_cmd(interaction: discord.Interaction):
+    branch = interaction.channel.name
+    if not _branch_ok(branch):
+        return await interaction.response.send_message("❌ Салбарын сувагт бичнэ үү.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    staff = (await db(client.sheets.get_staff, branch))[:25]
+    if not staff:
+        return await interaction.followup.send(f"❌ `{branch}` салбарт ажилтан алга.", ephemeral=True)
+    await interaction.followup.send("Гарсан хүнээ сонгоно уу (буцаж ирвэл `/ajiltan_nemeh`):",
+                                    view=LeaveView(branch, staff), ephemeral=True)
+
+
 class ExtraView(ui.View):
     """Нэмэлт цаг: хүмүүсээ сонгоход шууд бүртгэнэ."""
     def __init__(self, staff: list, hours: float, where: str):
@@ -995,6 +1027,7 @@ async def help_cmd(interaction: discord.Interaction):
             "`/irts` — Өнөөдөр ажилласан хүмүүсийг нэрээр нь бүртгэх\n"
             "`/nemelt` — Нэмэлт цаг (илүү цаг, өөр газар ажилласан)\n"
             "`/ajiltan_nemeh` — Шинэ ажилтан нэмэх (банк, дансыг Sheet-д)\n"
+            "`/ajiltan_garsan` — Гарсан ажилтныг жагсаалтаас хасах\n"
             "`/toollogo` — Агуулахын зүйл бүрийн бодит тоог оруулах\n"
             "`/checklist` — Өдрийн ажлын жагсаалт бөглөх\n"
             "`/tootsoo hagas:16-сарын эцэс` — Хагас сарын ирцийн тооцоо (удирдлагын суваг)"

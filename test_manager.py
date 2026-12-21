@@ -42,6 +42,7 @@ s.data["Ирц 2026-12"].append(["2026-12-17", "Шинэхүү", "4-ps", "Өдө
 assert s.add_staff("4-МУИС", "Шинэ", "Заал", 8, 0) == "added" and s.data[sh.STAFF_TAB][-1][:6] == ["Шинэ", "4-муис", "Заал", "8", "", "7000"]
 assert s.add_staff("4-муис", "Шинэ", "Заал", 8, 0) == "exists"
 assert s.add_staff("4-муис", "Гарсан", "Админ", 0, 14, 8000) == "back" and "Гарсан" in [p["name"] for p in s.get_staff("4-муис")]
+assert s.staff_leave("4-муис", ["Шинэ", "Галбадрах"]) == ["Шинэ"] and "Шинэ" not in [p["name"] for p in s.get_staff()]
 s.data[sh.STAFF_TAB] = [r for r in s.data[sh.STAFF_TAB] if r[0] not in ("Шинэ", "Гарсан")]
 # Нэмэлт цаг: өөрийн салбарт, нэг өдөр нийлнэ
 T[0] = "2026-12-16 22:00"; s.irts_extra([st["Цолмон"]], 3, "4-ps", "a")
