@@ -683,10 +683,11 @@ class SheetsClient:
                 for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]}
         added, skipped = [], []
         for p, shift in picks:
-            if (today, p["name"], branch.lower(), shift) in seen:
+            b = p.get("branch") or branch   # ажилтны өөрийн салбараар (4-ps сувгаас 4-муисын үйлчлэгч)
+            if (today, p["name"], b.lower(), shift) in seen:
                 skipped.append(p["name"]); continue
             hours = p["night"] if shift == "Орой" else p["day"]
-            self._append_row(tab, [today, p["name"], branch, shift, _fmt(hours), _fmt(p["meal"]), by],
+            self._append_row(tab, [today, p["name"], b, shift, _fmt(hours), _fmt(p["meal"]), by],
                              IRTS_SHEET_ID)
             added.append(f"{p['name']} ({shift}, {_fmt(hours)}ц)")
         return {"added": added, "skipped": skipped}

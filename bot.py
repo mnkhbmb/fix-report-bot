@@ -694,11 +694,18 @@ class IrtsView(ui.View):
         await interaction.followup.send(msg)
 
 
+# Нэг байранд байдаг салбарууд: суваг → [(нөгөө салбар, үүрэг)]
+IRTS_SHARED = {"4-ps": [("4-муис", "Үйлчлэгч")]}
+
+
 @client.tree.command(name="irts", description="Ирц: өнөөдөр ажилласан хүмүүсийг нэрээр нь бүртгэх")
 async def irts_cmd(interaction: discord.Interaction):
     await interaction.response.defer(ephemeral=True)
     branch = interaction.channel.name
-    staff = (await db(client.sheets.get_staff, branch))[:25]   # ponytail: Discord select 25 хүртэл
+    staff = await db(client.sheets.get_staff, branch)
+    for other, role in IRTS_SHARED.get(branch.lower(), []):   # нэг байранд: нөгөө салбарын үйлчлэгчийг ч бүртгэнэ
+        staff += [p for p in await db(client.sheets.get_staff, other) if p["role"] == role]
+    staff = staff[:25]   # ponytail: Discord select 25 хүртэл
     if not staff:
         return await interaction.followup.send(
             f"❌ `{branch}` салбарт ажилтан алга. Ирц Sheet-ийн `Ажилчид` табд нэмнэ үү.", ephemeral=True)
