@@ -15,6 +15,7 @@ import re
 import time
 from dotenv import load_dotenv
 from sheets import SheetsClient, db, AGU_CATS
+import vision
 import asyncio
 from datetime import datetime, timedelta, timezone, time as dtime
 from discord.ext import tasks
@@ -853,7 +854,9 @@ class CountModal(ui.Modal):
         self.v = view
         self.fields = []
         for it in view.items[view.pos:view.pos + 5]:
-            f = ui.TextInput(label=it["item"][:45], placeholder=f"Бүртгэлд: {it['qty']}", max_length=6)
+            pre = view.prefill.get(it["item"])   # зурагнаас таньсан тоо (засаж болно)
+            f = ui.TextInput(label=it["item"][:45], placeholder=f"Бүртгэлд: {it['qty']}", max_length=6,
+                             default=None if pre is None else str(pre))
             self.add_item(f)
             self.fields.append((it["item"], f))
 
@@ -881,9 +884,10 @@ class CountModal(ui.Modal):
 
 
 class CountView(ui.View):
-    def __init__(self, branch: str, items: list):
+    def __init__(self, branch: str, items: list, prefill: dict | None = None):
         super().__init__(timeout=1800)
         self.branch, self.items, self.pos, self.counts = branch, items, 0, {}
+        self.prefill = prefill or {}
 
     def label(self) -> str:
         return (f"📦 **{self.branch}** тооллого: {len(self.items)} зүйл. "
@@ -895,9 +899,11 @@ class CountView(ui.View):
 
 
 @client.tree.command(name="toollogo", description="Агуулахын тооллого: зүйл бүрийн бодит тоог оруулах")
-@app_commands.describe(angilal="Зөвхөн энэ ангиллыг тоолох (хоосон бол бүгд)")
+@app_commands.describe(angilal="Зөвхөн энэ ангиллыг тоолох (хоосон бол бүгд)",
+                       zurag="Агуулахын зураг — тоог нь таньж бөглөнө (та шалгаад засна)")
 @app_commands.choices(angilal=[app_commands.Choice(name=c, value=c) for c in AGU_CATS])
-async def toollogo_cmd(interaction: discord.Interaction, angilal: app_commands.Choice[str] | None = None):
+async def toollogo_cmd(interaction: discord.Interaction, angilal: app_commands.Choice[str] | None = None,
+                       zurag: discord.Attachment | None = None):
     await interaction.response.defer(ephemeral=True)
     branch = interaction.channel.name
     items = await db(client.sheets.get_aguulakh, branch, angilal.value if angilal else "")
@@ -905,8 +911,25 @@ async def toollogo_cmd(interaction: discord.Interaction, angilal: app_commands.C
         return await interaction.followup.send(
             f"📦 {'`' + angilal.value + '` ангилалд' if angilal else 'Агуулахад'} зүйл алга. "
             "`/stock_add`-аар нэмнэ үү.", ephemeral=True)
-    v = CountView(branch, items)
-    await interaction.followup.send(v.label(), view=v, ephemeral=True)
+    prefill, note = {}, ""
+    if zurag:
+        if not (zurag.content_type or "").startswith("image/") or zurag.size > vision.MAX_BYTES:
+            return await interaction.followup.send("❌ 5MB хүртэлх зураг (jpg/png) явуулна уу.", ephemeral=True)
+        if not vision.enabled():
+            return await interaction.followup.send("❌ Зураг таних тохируулаагүй (ANTHROPIC_API_KEY).", ephemeral=True)
+        try:
+            prefill, new = await vision.count_photo(await zurag.read(), zurag.content_type.split(";")[0],
+                                                    [it["item"] for it in items])
+        except Exception as e:   # ponytail: таних алдвал гараар тоолно
+            print(f"toollogo zurag: {e!r}")
+            prefill, new = {}, []
+            note = "\n⚠ Зургийг таньж чадсангүй — гараар тоолно уу."
+        if prefill:
+            note += "\n📸 Зурагнаас: " + ", ".join(f"{k} {n}" for k, n in prefill.items()) + " — шалгаад засна уу."
+        if new:
+            note += "\n🆕 Бүртгэлд алга: " + ", ".join(f"{k} {n}" for k, n in new) + " (`/stock_add`-аар нэмнэ)"
+    v = CountView(branch, items, prefill)
+    await interaction.followup.send(v.label() + note, view=v, ephemeral=True)
 
 
 class CheckView(ui.View):
