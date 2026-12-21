@@ -29,7 +29,7 @@ CHANNEL_NAME  = os.environ.get("REPAIR_CHANNEL_NAME", "repairs")
 # Засварын командууд (/shipment /received /fix /return) ажиллах салбарын сувгууд.
 # .env-д REPAIR_CHANNELS-ээр өөрчилнө. Хоосон бол ямар ч сувагт ажиллана.
 _DEFAULT_REPAIR_CHANNELS = (
-    "түмэн,2-спортын-төв-ордон,3-энхтайваны-төв-ордон,4-муис,4-ps,8-19,9-суис,10-цирк"
+    "түмэн,2-спортын-төв-ордон,3-peace,4-муис,4-ps,8-19,9-суис,10-цирк"
 )
 REPAIR_CHANNELS = {
     c.strip().lower()
@@ -39,7 +39,7 @@ REPAIR_CHANNELS = {
 
 # Зөвхөн эдгээр салбарын сувгуудад л "/haalt ашигла" гэж сануулна (allow-list).
 # .env-д HAALT_CHANNELS-ээр өөрчилж болно (таслалаар). Хоосон бол доорх default.
-_DEFAULT_HAALT_CHANNELS = "түмэн,4-муис,3-энхтайваны-төв-ордон,4-ps,5-paradise,9-суис,10-цирк"
+_DEFAULT_HAALT_CHANNELS = "түмэн,4-муис,3-peace,4-ps,5-paradise,9-суис,10-цирк"
 HAALT_CHANNELS = {
     c.strip().lower()
     for c in os.environ.get("HAALT_CHANNELS", _DEFAULT_HAALT_CHANNELS).split(",")

@@ -74,7 +74,7 @@ def get_photo(name):
     path = os.path.join(PHOTO_DIR, name)
     return open(path, "rb").read() if os.path.exists(path) else None
 ACT_CHANNEL_ID = int(os.environ.get("ACT_CHANNEL_ID", "0") or 0)
-BRANCHES = ["түмэн", "2-спортын-төв-ордон", "3-энхтайваны-төв-ордон", "4-муис",
+BRANCHES = ["түмэн", "2-спортын-төв-ордон", "3-peace", "4-муис",
             "4-ps", "8-19", "9-суис", "10-цирк", "Дархан"]
 
 with open(os.path.join(HERE, "app.html"), encoding="utf-8") as fh:
