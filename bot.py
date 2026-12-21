@@ -713,6 +713,80 @@ async def irts_cmd(interaction: discord.Interaction):
                                     view=IrtsView(branch, staff), ephemeral=True)
 
 
+def _branch_ok(name: str) -> bool:
+    return not REPAIR_CHANNELS or name.lower() in REPAIR_CHANNELS
+
+
+@client.tree.command(name="ajiltan_nemeh", description="Ирц: энэ салбарт шинэ ажилтан нэмэх")
+@app_commands.describe(ner="Нэр", uureg="Үүрэг", udur_tsag="Өдрийн ээлжийн цаг (байхгүй бол 0)",
+                       oroi_tsag="Оройн ээлжийн цаг (байхгүй бол 0)", unaa_hool="Унаа хоол ₮ (хоосон бол салбарынх)")
+@app_commands.choices(uureg=[app_commands.Choice(name=x, value=x) for x in ("Админ", "Заал", "Үйлчлэгч", "Тогооч")])
+async def ajiltan_nemeh_cmd(interaction: discord.Interaction, ner: str, uureg: app_commands.Choice[str],
+                            udur_tsag: app_commands.Range[float, 0, 24] = 0,
+                            oroi_tsag: app_commands.Range[float, 0, 24] = 0,
+                            unaa_hool: app_commands.Range[int, 0, 100000] = 0):
+    branch, ner = interaction.channel.name, ner.strip()
+    if not _branch_ok(branch):
+        return await interaction.response.send_message("❌ Салбарын сувагт бичнэ үү.", ephemeral=True)
+    if not ner or not (udur_tsag or oroi_tsag):
+        return await interaction.response.send_message("❌ Нэр, өдрийн эсвэл оройн цагийн аль нэгийг бөглөнө үү.",
+                                                       ephemeral=True)
+    await interaction.response.defer()
+    r = await db(client.sheets.add_staff, branch, ner, uureg.value, udur_tsag, oroi_tsag, unaa_hool)
+    hrs = " / ".join(f"{k} {v:g}ц" for k, v in (("Өдөр", udur_tsag), ("Орой", oroi_tsag)) if v)
+    msg = {"added": f"✅ **{ner}** ({uureg.value} · {hrs}) `{branch}`-д нэмэгдлээ.",
+           "back": f"✅ **{ner}** буцаж ирлээ ({uureg.value} · {hrs}) `{branch}`.",
+           "exists": f"ℹ **{ner}** `{branch}`-д аль хэдийн байна."}[r]
+    if r != "exists":
+        msg += "\nБанк, дансыг Ирц Sheet-ийн `Ажилчид` табд нэмээрэй."
+    await interaction.followup.send(msg)
+
+
+class ExtraView(ui.View):
+    """Нэмэлт цаг: хүмүүсээ сонгоход шууд бүртгэнэ."""
+    def __init__(self, staff: list, hours: float, where: str):
+        super().__init__(timeout=900)
+        self.staff, self.hours, self.where = staff, hours, where
+        sel = ui.Select(placeholder=f"Хэн {hours:g} цаг нэмэлт хийсэн бэ?", min_values=1, max_values=len(staff),
+                        options=[discord.SelectOption(label=p["name"][:100], description=f"{p['role']} · {p['branch']}",
+                                                      value=str(i)) for i, p in enumerate(staff)])
+        sel.callback = self.on_pick
+        self.sel = sel
+        self.add_item(sel)
+
+    async def on_pick(self, interaction: discord.Interaction):
+        people = [self.staff[int(i)] for i in self.sel.values]
+        await interaction.response.edit_message(content="⏳ Бүртгэж байна…", view=None)
+        names = await db(client.sheets.irts_extra, people, self.hours, self.where, interaction.user.display_name)
+        await interaction.followup.send(f"⏱ **Нэмэлт цаг +{self.hours:g}ц** — {', '.join(names)} "
+                                        f"· {self.where} · {interaction.user.display_name}")
+
+
+async def _branch_ac(interaction: discord.Interaction, current: str):
+    return [app_commands.Choice(name=b, value=b) for b in sorted(REPAIR_CHANNELS) if current.lower() in b][:25]
+
+
+@client.tree.command(name="nemelt", description="Ирц: нэмэлт цаг (илүү цаг, өөр газар ажилласан)")
+@app_commands.describe(tsag="Хэдэн цаг", salbar="Өөр салбарын хүн бол тэр салбар (хоосон бол энэ суваг)",
+                       tailbar="Юу хийсэн / хаана (заавал биш)")
+@app_commands.autocomplete(salbar=_branch_ac)
+async def nemelt_cmd(interaction: discord.Interaction, tsag: app_commands.Range[float, 0.5, 24],
+                     salbar: str = "", tailbar: str = ""):
+    here = interaction.channel.name
+    if not _branch_ok(here):
+        return await interaction.response.send_message("❌ Салбарын сувагт бичнэ үү.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    staff = await db(client.sheets.get_staff, salbar or here)
+    if not salbar:
+        for other, role in IRTS_SHARED.get(here.lower(), []):
+            staff += [p for p in await db(client.sheets.get_staff, other) if p["role"] == role]
+    if not staff:
+        return await interaction.followup.send(f"❌ `{salbar or here}` салбарт ажилтан алга.", ephemeral=True)
+    where = here + (f" · {tailbar.strip()}" if tailbar.strip() else "")
+    await interaction.followup.send("Нэмэлт цаг хийсэн хүмүүсээ сонгоно уу:",
+                                    view=ExtraView(staff[:25], tsag, where), ephemeral=True)
+
+
 @client.tree.command(name="tootsoo", description="Хагас сарын ирцийн тооцоо: салбар бүрт таб үүсгэнэ (удирдлагын суваг)")
 @app_commands.describe(hagas="Аль хагас", sar="Сар YYYY-MM (хоосон бол энэ сар)")
 @app_commands.choices(hagas=[
@@ -919,6 +993,8 @@ async def help_cmd(interaction: discord.Interaction):
         name="👷 Ажилтны командууд",
         value=(
             "`/irts` — Өнөөдөр ажилласан хүмүүсийг нэрээр нь бүртгэх\n"
+            "`/nemelt` — Нэмэлт цаг (илүү цаг, өөр газар ажилласан)\n"
+            "`/ajiltan_nemeh` — Шинэ ажилтан нэмэх (банк, дансыг Sheet-д)\n"
             "`/toollogo` — Агуулахын зүйл бүрийн бодит тоог оруулах\n"
             "`/checklist` — Өдрийн ажлын жагсаалт бөглөх\n"
             "`/tootsoo hagas:16-сарын эцэс` — Хагас сарын ирцийн тооцоо (удирдлагын суваг)"
