@@ -770,7 +770,7 @@ class LeaveView(ui.View):
     async def on_pick(self, interaction: discord.Interaction):
         await interaction.response.edit_message(content="⏳ …", view=None)
         names = await db(client.sheets.staff_leave, self.branch, list(self.sel.values))
-        msg = f"👋 **Гарсан** `{self.branch}`: {', '.join(names)} · {interaction.user.display_name}"
+        msg = f"👋 **Гарсан** `{self.branch}` · {interaction.user.display_name}\n" + "\n".join(f"• {n}" for n in names)
         await interaction.followup.send(msg)
         await to_mgmt(msg)
 
@@ -804,8 +804,8 @@ class ExtraView(ui.View):
         people = [self.staff[int(i)] for i in self.sel.values]
         await interaction.response.edit_message(content="⏳ Бүртгэж байна…", view=None)
         names = await db(client.sheets.irts_extra, people, self.hours, self.where, interaction.user.display_name)
-        await interaction.followup.send(f"⏱ **Нэмэлт цаг +{self.hours:g}ц** — {', '.join(names)} "
-                                        f"· {self.where} · {interaction.user.display_name}")
+        await interaction.followup.send(f"⏱ **Нэмэлт цаг +{self.hours:g}ц** · {self.where} · {interaction.user.display_name}\n"
+                                        + "\n".join(f"• {n}" for n in names))
 
 
 @client.tree.command(name="nemelt", description="Ирц: нэмэлт цаг (илүү цаг, өөр газар ажилласан)")
