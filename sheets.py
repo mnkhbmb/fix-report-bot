@@ -754,17 +754,20 @@ class SheetsClient:
         return {"added": added, "skipped": skipped}
 
     def irts_shift(self, name: str, branch: str, date: str, shift: str, hours: float, shift_id: str) -> str:
-        """v3-ийн хаагдсан ээлжийн БОДИТ цаг → "added" | "exists" (энэ ээлж бичигдсэн) | "manual" (/irts-ээр бичсэн) | "no_staff"."""
+        """v3-ийн хаагдсан ээлжийн БОДИТ цаг → "added" | "exists" (энэ ээлж бичигдсэн) | "replaced" (/irts-ийн тогтмол цагийг бодитоор сольсон) | "no_staff"."""
         p = next((p for p in self.get_staff(branch) if p["name"].lower() == name.lower()), None)
         if not p:
             return "no_staff"
         tab, note = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, date[:7]), f"v3:{shift_id}"
-        mine = [_safe(r, 7) for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]
-                if (_safe(r, 0), _safe(r, 1), _safe(r, 2).lower(), _safe(r, 3)) == (date, p["name"], p["branch"], shift)]
-        if note in mine:
+        mine = {i: _safe(r, 7) for i, r in enumerate(self._get_rows(tab, IRTS_SHEET_ID)[1:], start=2)
+                if (_safe(r, 0), _safe(r, 1), _safe(r, 2).lower(), _safe(r, 3)) == (date, p["name"], p["branch"], shift)}
+        if note in mine.values():
             return "exists"
-        if any(not x.startswith("v3:") for x in mine):   # гараар бичсэн бол цагийг давхар тооцохгүй
-            return "manual"
+        manual = next((i for i, x in mine.items() if not x.startswith("v3:")), None)
+        if manual:   # /irts-ээр тогтмол цагаар бичсэн → v3-ийн бодит цагаар солино (давхар тооцохгүй)
+            for col, val in (("E", _fmt(round(hours, 2))), ("G", "v3"), ("H", note)):
+                self._update_cell(tab, manual, col, val, IRTS_SHEET_ID)
+            return "replaced"
         self._append_row(tab, [date, p["name"], p["branch"], shift, _fmt(round(hours, 2)), _fmt(p["rate"]), "v3", note],
                          IRTS_SHEET_ID)
         return "added"
