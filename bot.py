@@ -8,6 +8,8 @@ bot.py — Засварын бүртгэлийн Discord Bot v3
   /status    — SHP эсвэл REP статус шалгах
 """
 
+import io
+
 import discord
 from discord import app_commands, ui
 import os
@@ -883,16 +885,17 @@ class CountModal(ui.Modal):
         lines = [f"• **{r['item']}**: {r['was']} → {r['now']} (`{r['diff']:+d}`)" for r in diff]
         head = f"📦 **Тооллого — {v.branch}** · {interaction.user.display_name} · {len(res)} зүйл"
         body = "\n".join(lines) if lines else "✅ Бүгд бүртгэлтэй таарлаа."
-        await interaction.followup.send(f"{head}\n{body}")
+        photo = [discord.File(io.BytesIO(v.photo[0]), filename=v.photo[1])] if v.photo else []
+        await interaction.followup.send(f"{head}\n{body}", files=photo)
         if diff:
             await to_mgmt(f"{head}\n⚠ Зөрүү:\n{body}")
 
 
 class CountView(ui.View):
-    def __init__(self, branch: str, items: list, prefill: dict | None = None):
+    def __init__(self, branch: str, items: list, prefill: dict | None = None, photo: tuple | None = None):
         super().__init__(timeout=1800)
         self.branch, self.items, self.pos, self.counts = branch, items, 0, {}
-        self.prefill = prefill or {}
+        self.prefill, self.photo = prefill or {}, photo   # photo = (bytes, filename) — хадгалахад хавсаргана
 
     def label(self) -> str:
         return (f"📦 **{self.branch}** тооллого: {len(self.items)} зүйл. "
@@ -901,6 +904,61 @@ class CountView(ui.View):
     @ui.button(label="Тоолох", emoji="✏️", style=discord.ButtonStyle.primary)
     async def go(self, interaction: discord.Interaction, _):
         await interaction.response.send_modal(CountModal(self))
+
+
+def _new_lines(new: list) -> str:
+    return "\n".join(f"{n} | {c} | {cat}" for n, c, cat in new)
+
+
+class NewEditModal(ui.Modal, title="🆕 Шинэ зүйлс (нэр | тоо | ангилал)"):
+    def __init__(self, view: "NewItemsView"):
+        super().__init__()
+        self.v = view
+        self.box = ui.TextInput(label="Мөр бүр: нэр | тоо | ангилал. Хэрэггүйг устга",
+                                style=discord.TextStyle.paragraph, default=_new_lines(view.new)[:4000],
+                                max_length=4000)
+        self.add_item(self.box)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        new = []
+        for line in self.box.value.splitlines():
+            parts = [x.strip() for x in line.split("|")]
+            if not parts[0]:
+                continue
+            try:
+                qty = int(parts[1]) if len(parts) > 1 and parts[1] else 0
+            except ValueError:
+                return await interaction.response.send_message(f"❌ Тоо буруу: `{line}`", ephemeral=True)
+            cat = parts[2] if len(parts) > 2 else "Бусад"
+            new.append((parts[0], qty, next((c for c in AGU_CATS if c.lower() == cat.lower()), "Бусад")))
+        self.v.new = new
+        await self.v.save(interaction)
+
+
+class NewItemsView(ui.View):
+    """Зурагнаас олдсон шинэ зүйлсийг нэг товчоор агуулахад нэмэх."""
+    def __init__(self, branch: str, new: list):
+        super().__init__(timeout=1800)
+        self.branch, self.new = branch, new
+
+    def text(self) -> str:
+        return (f"🆕 **Бүртгэлд алга** ({len(self.new)}) — шалгаад нэмнэ үү:\n"
+                + "\n".join(f"• {n} — {c} · {cat}" for n, c, cat in self.new))[:1900]
+
+    async def save(self, interaction: discord.Interaction):
+        await interaction.response.edit_message(content="⏳ Нэмж байна…", view=None)
+        added = await db(client.sheets.add_stock_new, self.branch, self.new, f"зурагнаас · {interaction.user}")
+        msg = (f"🆕 **{self.branch}** агуулахад нэмэгдлээ · {interaction.user.display_name}\n"
+               + "\n".join(f"• {n} — {c} · {cat}" for n, c, cat in self.new if n in added))
+        await interaction.followup.send(msg[:1900] if added else "ℹ Шинэ зүйл нэмэгдсэнгүй (бүгд байсан).")
+
+    @ui.button(label="Бүгдийг нэмэх", emoji="✅", style=discord.ButtonStyle.success)
+    async def add_all(self, interaction: discord.Interaction, _):
+        await self.save(interaction)
+
+    @ui.button(label="Засах", emoji="✏️", style=discord.ButtonStyle.secondary)
+    async def fix(self, interaction: discord.Interaction, _):
+        await interaction.response.send_modal(NewEditModal(self))
 
 
 @client.tree.command(name="toollogo", description="Агуулахын тооллого: зүйл бүрийн бодит тоог оруулах")
@@ -919,29 +977,35 @@ async def toollogo_cmd(interaction: discord.Interaction, salbar: str,
                                                        ephemeral=True)
     await interaction.response.defer(ephemeral=True)
     items = await db(client.sheets.get_aguulakh, branch, angilal.value if angilal else "")
-    if not items:
+    if not items and not zurag:
         return await interaction.followup.send(
             f"📦 {'`' + angilal.value + '` ангилалд' if angilal else 'Агуулахад'} зүйл алга. "
-            "`/stock_add`-аар нэмнэ үү.", ephemeral=True)
-    prefill, note = {}, ""
+            "Зураг хавсаргах эсвэл `/stock_add`-аар нэмнэ үү.", ephemeral=True)
+    prefill, note, new, photo = {}, "", [], None
     if zurag:
         if not (zurag.content_type or "").startswith("image/") or zurag.size > vision.MAX_BYTES:
             return await interaction.followup.send("❌ 5MB хүртэлх зураг (jpg/png) явуулна уу.", ephemeral=True)
         if not vision.enabled():
             return await interaction.followup.send("❌ Зураг таних тохируулаагүй (ANTHROPIC_API_KEY).", ephemeral=True)
+        img = await zurag.read()
+        photo = (img, zurag.filename)
         try:
-            prefill, new = await vision.count_photo(await zurag.read(), zurag.content_type.split(";")[0],
-                                                    [it["item"] for it in items])
+            prefill, new = await vision.count_photo(img, zurag.content_type.split(";")[0],
+                                                    [it["item"] for it in items], AGU_CATS)
         except Exception as e:   # ponytail: таних алдвал гараар тоолно
             print(f"toollogo zurag: {e!r}")
             prefill, new = {}, []
             note = "\n⚠ Зургийг таньж чадсангүй — гараар тоолно уу."
         if prefill:
             note += "\n📸 Зурагнаас: " + ", ".join(f"{k} {n}" for k, n in prefill.items()) + " — шалгаад засна уу."
-        if new:
-            note += "\n🆕 Бүртгэлд алга: " + ", ".join(f"{k} {n}" for k, n in new) + " (`/stock_add`-аар нэмнэ)"
-    v = CountView(branch, items, prefill)
-    await interaction.followup.send(v.label() + note, view=v, ephemeral=True)
+    if items:
+        v = CountView(branch, items, prefill, photo)
+        await interaction.followup.send(v.label() + note, view=v, ephemeral=True)
+    elif not new:
+        await interaction.followup.send("📦 Зурагнаас зүйл олдсонгүй." + note, ephemeral=True)
+    if new:
+        nv = NewItemsView(branch, new)
+        await interaction.followup.send(nv.text(), view=nv, ephemeral=True)
 
 
 class CheckView(ui.View):

@@ -107,7 +107,7 @@ TOO_HEADERS = [
 # Салбарт нэг tab, доор нь ээлж бүрийн блок дараалж (нягтлангийн зураг шиг)
 SHIFTS = ["Өглөө", "Орой", "Бүтэн гараа"]
 AGU_HEADERS = ["Зүйл", "Тоо", "Сүүлд шинэчилсэн", "Тэмдэглэл", "Ангилал"]
-AGU_CATS = ["Гал тогоо", "Mouse keyboard", "Цэвэрлэгээ"]
+AGU_CATS = ["Цэвэрлэгээ", "Гал тогоо", "PC нөөц", "Бусад"]
 SWAP_HEADERS = ["Огноо", "Салбар", "Зүйл", "Тоо", "Шалтгаан", "Бүртгэсэн"]
 
 # ── Менежерийн ажил: ирц, тооллого, checklist ──
@@ -306,12 +306,15 @@ class SheetsClient:
         return result.get("values", [])
 
     def _append_row(self, tab: str, row: list, sheet_id: str = SHEET_ID):
+        self._append_rows(tab, [row], sheet_id)
+
+    def _append_rows(self, tab: str, rows: list, sheet_id: str = SHEET_ID):
         self.svc.values().append(
             spreadsheetId=sheet_id,
             range=f"{tab}!A:A",
             valueInputOption="RAW",
             insertDataOption="INSERT_ROWS",
-            body={"values": [row]}
+            body={"values": rows}
         ).execute()
 
     def _update_cell(self, tab: str, row_num: int, col: str, value: str,
@@ -642,6 +645,20 @@ class SheetsClient:
         new_qty = max(0, delta)
         self._append_row(tab, [item, str(new_qty), now, notes, cat], REPORT_SHEET_ID)
         return {"item": item, "old_qty": 0, "new_qty": new_qty, "created": True}
+
+    def add_stock_new(self, branch: str, items: list, notes: str = "") -> list:
+        """Олон шинэ зүйлийг нэг дор нэмнэ: items = [(нэр, тоо, ангилал)]. Аль хэдийн байгааг алгасна."""
+        tab = f"{AGU_PREFIX}{branch}"
+        self._ensure_tab(tab, AGU_HEADERS, REPORT_SHEET_ID)
+        have = {_safe(r, A_ITEM).strip().lower() for r in self._get_rows(tab, REPORT_SHEET_ID)[1:]}
+        now, rows = _now(), []
+        for name, qty, cat in items:
+            if name.strip() and name.strip().lower() not in have:
+                have.add(name.strip().lower())
+                rows.append([name.strip(), str(max(0, qty)), now, notes, cat if cat in AGU_CATS else "Бусад"])
+        if rows:
+            self._append_rows(tab, rows, REPORT_SHEET_ID)
+        return [r[0] for r in rows]
 
     def record_swap(self, branch: str, item: str, qty: int,
                     reason: str, recorded_by: str) -> dict:

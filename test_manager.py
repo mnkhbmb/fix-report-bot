@@ -10,7 +10,7 @@ class Mem(sh.SheetsClient):
     def __init__(self): self.data = {}
     def _ensure_tab(self, tab, headers, sheet_id=None): self.data.setdefault(tab, [list(headers)])
     def _get_rows(self, tab, sheet_id=None): return [list(r) for r in self.data[tab]]
-    def _append_row(self, tab, row, sheet_id=None): self.data[tab].append(list(row))
+    def _append_rows(self, tab, rows, sheet_id=None): self.data[tab] += [list(r) for r in rows]
     def _update_cell(self, tab, n, col, value, sheet_id=None):
         r = self.data[tab][n - 1]; i = ord(col) - 65
         r += [""] * (i + 1 - len(r)); r[i] = value
@@ -79,9 +79,11 @@ r = s.toollogo("4-муис", {"mouse": 4, "keyboard": 3}, "bat")
 assert [x["diff"] for x in r] == [-1, 0]
 assert {i["item"]: i["qty"] for i in s.get_aguulakh("4-муис")} == {"mouse": 4, "keyboard": 3}
 assert len(s.data["Тооллого 2026-12"]) == 3
-s.adjust_stock("4-муис", "аяга", 10, "", "Гал тогоо"); s.adjust_stock("4-муис", "mouse", 0, "", "Mouse keyboard")
+s.adjust_stock("4-муис", "аяга", 10, "", "Гал тогоо"); s.adjust_stock("4-муис", "mouse", 0, "", "PC нөөц")
 assert [i["item"] for i in s.get_aguulakh("4-муис", "Гал тогоо")] == ["аяга"]
-assert [i["item"] for i in s.get_aguulakh("4-муис", "Mouse keyboard")] == ["mouse"] and len(s.get_aguulakh("4-муис")) == 3
+assert [i["item"] for i in s.get_aguulakh("4-муис", "PC нөөц")] == ["mouse"] and len(s.get_aguulakh("4-муис")) == 3
+assert s.add_stock_new("4-муис", [("шүүр", 3, "Цэвэрлэгээ"), ("Mouse", 9, "PC нөөц"), ("x", 1, "буруу")]) == ["шүүр", "x"]
+assert {i["item"]: i["cat"] for i in s.get_aguulakh("4-муис")}["x"] == "Бусад"
 
 # Checklist: салбар хоосон = бүгдэд, өөр салбарынх харагдахгүй
 s._ensure_tab(sh.TAB_CHECK, sh.CHECK_HEADERS)
