@@ -701,9 +701,9 @@ class IrtsView(ui.View):
         r = await db(client.sheets.irts_add, self.branch, picks, interaction.user.display_name)
         msg = f"📋 **Ирц — {self.branch}** · {interaction.user.display_name}"
         if r["added"]:
-            msg += "\n✅ " + ", ".join(r["added"])
+            msg += "\n" + "\n".join(f"✅ {x}" for x in r["added"])
         if r["skipped"]:
-            msg += "\nℹ Өнөөдөр аль хэдийн бүртгэгдсэн: " + ", ".join(r["skipped"])
+            msg += "\nℹ Өнөөдөр аль хэдийн бүртгэгдсэн:\n" + "\n".join(f"• {x}" for x in r["skipped"])
         await interaction.followup.send(msg)
 
 
