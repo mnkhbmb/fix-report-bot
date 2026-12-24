@@ -111,7 +111,7 @@ AGU_CATS = ["Цэвэрлэгээ", "Гал тогоо", "PC нөөц", "Бус�
 SWAP_HEADERS = ["Огноо", "Салбар", "Зүйл", "Тоо", "Шалтгаан", "Бүртгэсэн"]
 
 # ── Менежерийн ажил: ирц, тооллого, checklist ──
-# Sheet 1 (IRTS_SHEET_ID): ирц + тооцоо, сар бүр шинэ таб.  Sheet 2 (TOOLLOGO_SHEET_ID): тооллого + checklist.
+# Sheet 1 (IRTS_SHEET_ID): ирц + тооцоо, сар бүр шинэ таб.  Sheet 2 (TOOLLOGO_SHEET_ID): агуулах + тооллого + checklist.
 IRTS_SHEET_ID = os.environ.get("IRTS_SHEET_ID") or REPORT_SHEET_ID
 TOOLLOGO_SHEET_ID = os.environ.get("TOOLLOGO_SHEET_ID") or REPORT_SHEET_ID
 IRTS_TAB = "Ирц {}"                     # {} = YYYY-MM; админ нэрээр нь бүртгэнэ
@@ -595,8 +595,8 @@ class SheetsClient:
     def get_aguulakh(self, branch: str, cat: str = "") -> list[dict]:
         """Тухайн салбарын агуулах дахь зүйлс (cat өгвөл тэр ангиллынх)."""
         tab = f"{AGU_PREFIX}{branch}"
-        self._ensure_tab(tab, AGU_HEADERS, REPORT_SHEET_ID)
-        rows = self._get_rows(tab, REPORT_SHEET_ID)
+        self._ensure_tab(tab, AGU_HEADERS, TOOLLOGO_SHEET_ID)
+        rows = self._get_rows(tab, TOOLLOGO_SHEET_ID)
         result = []
         for row in rows[1:]:
             if not row or not _safe(row, A_ITEM) or (cat and _safe(row, A_CAT).strip() != cat):
@@ -622,8 +622,8 @@ class SheetsClient:
         Зүйл байхгүй бол шинээр үүсгэнэ.
         """
         tab = f"{AGU_PREFIX}{branch}"
-        self._ensure_tab(tab, AGU_HEADERS, REPORT_SHEET_ID)
-        rows = self._get_rows(tab, REPORT_SHEET_ID)
+        self._ensure_tab(tab, AGU_HEADERS, TOOLLOGO_SHEET_ID)
+        rows = self._get_rows(tab, TOOLLOGO_SHEET_ID)
         now = _now()
 
         for i, row in enumerate(rows[1:], start=2):
@@ -633,31 +633,31 @@ class SheetsClient:
                 except ValueError:
                     cur = 0
                 new_qty = max(0, cur + delta)
-                self._update_cell(tab, i, "B", str(new_qty), REPORT_SHEET_ID)
-                self._update_cell(tab, i, "C", now, REPORT_SHEET_ID)
+                self._update_cell(tab, i, "B", str(new_qty), TOOLLOGO_SHEET_ID)
+                self._update_cell(tab, i, "C", now, TOOLLOGO_SHEET_ID)
                 if notes:
-                    self._update_cell(tab, i, "D", notes, REPORT_SHEET_ID)
+                    self._update_cell(tab, i, "D", notes, TOOLLOGO_SHEET_ID)
                 if cat:
-                    self._update_cell(tab, i, "E", cat, REPORT_SHEET_ID)
+                    self._update_cell(tab, i, "E", cat, TOOLLOGO_SHEET_ID)
                 return {"item": item, "old_qty": cur, "new_qty": new_qty, "created": False}
 
         # Шинэ зүйл
         new_qty = max(0, delta)
-        self._append_row(tab, [item, str(new_qty), now, notes, cat], REPORT_SHEET_ID)
+        self._append_row(tab, [item, str(new_qty), now, notes, cat], TOOLLOGO_SHEET_ID)
         return {"item": item, "old_qty": 0, "new_qty": new_qty, "created": True}
 
     def add_stock_new(self, branch: str, items: list, notes: str = "") -> list:
         """Олон шинэ зүйлийг нэг дор нэмнэ: items = [(нэр, тоо, ангилал)]. Аль хэдийн байгааг алгасна."""
         tab = f"{AGU_PREFIX}{branch}"
-        self._ensure_tab(tab, AGU_HEADERS, REPORT_SHEET_ID)
-        have = {_safe(r, A_ITEM).strip().lower() for r in self._get_rows(tab, REPORT_SHEET_ID)[1:]}
+        self._ensure_tab(tab, AGU_HEADERS, TOOLLOGO_SHEET_ID)
+        have = {_safe(r, A_ITEM).strip().lower() for r in self._get_rows(tab, TOOLLOGO_SHEET_ID)[1:]}
         now, rows = _now(), []
         for name, qty, cat in items:
             if name.strip() and name.strip().lower() not in have:
                 have.add(name.strip().lower())
                 rows.append([name.strip(), str(max(0, qty)), now, notes, cat if cat in AGU_CATS else "Бусад"])
         if rows:
-            self._append_rows(tab, rows, REPORT_SHEET_ID)
+            self._append_rows(tab, rows, TOOLLOGO_SHEET_ID)
         return [r[0] for r in rows]
 
     def record_swap(self, branch: str, item: str, qty: int,
