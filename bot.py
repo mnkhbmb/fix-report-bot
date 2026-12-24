@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 from sheets import SheetsClient, db, AGU_CATS
 import vision
 import asyncio
+import calendar
 from datetime import datetime, timedelta, timezone, time as dtime
 from discord.ext import tasks
 import vtms
@@ -97,6 +98,7 @@ class RepairBot(discord.Client):
         from web import start_web
         await start_web(self.sheets, bot=self)
         daily_report.start()
+        tootsoo_auto.start()
         if v3.enabled() and TULGALT_CHANNEL_ID:
             v3_shift_watch.start()
 
@@ -914,28 +916,69 @@ async def nemelt_cmd(interaction: discord.Interaction, tsag: app_commands.Range[
                                     view=ExtraView(staff[:25], tsag, where), ephemeral=True)
 
 
-@client.tree.command(name="tootsoo", description="Хагас сарын ирцийн тооцоо: салбар бүрт таб үүсгэнэ (удирдлагын суваг)")
-@app_commands.describe(hagas="Аль хагас", sar="Сар YYYY-MM (хоосон бол энэ сар)")
+def _tootsoo_embed(sar: str, d0: int, d1: int, res: dict) -> discord.Embed:
+    embed = discord.Embed(title=f"📋 Цалингийн тооцоо — {sar} ({d0}-{d1})", color=0x3498DB)
+    for tab, totals in list(res.items())[:25]:
+        lines = [f"• {t['name']} — {t['days']} өдөр · `{t['hours']:g}ц` · `{t['pay']:,.0f}₮`" for t in totals]
+        embed.add_field(name=f"🏢 {tab}", value="\n".join(lines)[:1024] or "—", inline=False)
+    embed.set_footer(text="Дэлгэрэнгүй нь Ирц Sheet-ийн салбар бүрийн табд")
+    return embed
+
+
+def _auto_range(today) -> tuple | None:
+    """16-нд → энэ сарын 1-15, 1-нд → өмнөх сарын 16-эцэс; бусад өдөр None."""
+    if today.day == 16:
+        return today.strftime("%Y-%m"), 1, 15
+    if today.day == 1:
+        return (today - timedelta(days=1)).strftime("%Y-%m"), 16, 31
+    return None
+
+
+@tasks.loop(time=dtime(10, 0, tzinfo=UB))   # ponytail: 10:00 — шөнийн ээлж (v3) хаагдаж Ирцэд орсны дараа
+async def tootsoo_auto():
+    await client.wait_until_ready()
+    ch = client.get_channel(TULGALT_CHANNEL_ID) if TULGALT_CHANNEL_ID else None
+    rng = _auto_range(datetime.now(UB))
+    if ch is None or rng is None:
+        return
+    try:
+        res = await db(client.sheets.tootsoo, *rng)
+    except Exception as e:
+        return await ch.send(f"⚠ Цалингийн тооцоо гаргаж чадсангүй: `{e!r}`"[:1900])
+    if res:
+        await ch.send(embed=_tootsoo_embed(*rng, res))
+
+
+@client.tree.command(name="tootsoo", description="Цалингийн тооцоо: хагас сар эсвэл дурын өдрүүд (удирдлагын суваг)")
+@app_commands.describe(hagas="Аль хагас", ehleh="Эхлэх өдөр (жш 1)", duusah="Дуусах өдөр (жш 14)",
+                       sar="Сар YYYY-MM (хоосон бол энэ сар)")
 @app_commands.choices(hagas=[
     app_commands.Choice(name="1-15", value=1),
     app_commands.Choice(name="16-сарын эцэс", value=2),
 ])
-async def tootsoo_cmd(interaction: discord.Interaction, hagas: app_commands.Choice[int], sar: str = ""):
+async def tootsoo_cmd(interaction: discord.Interaction, hagas: app_commands.Choice[int] | None = None,
+                      ehleh: app_commands.Range[int, 1, 31] = 0, duusah: app_commands.Range[int, 1, 31] = 0,
+                      sar: str = ""):
     if TULGALT_CHANNEL_ID and interaction.channel_id != TULGALT_CHANNEL_ID:
         return await interaction.response.send_message("❌ Зөвхөн удирдлагын сувагт.", ephemeral=True)
     sar = sar.strip() or datetime.now(UB).strftime("%Y-%m")
     if not re.fullmatch(r"\d{4}-\d{2}", sar):
         return await interaction.response.send_message("❌ Сар `2026-12` хэлбэрээр.", ephemeral=True)
+    if ehleh or duusah:
+        d0, d1 = ehleh or 1, duusah or 31
+    elif hagas:
+        d0, d1 = (1, 15) if hagas.value == 1 else (16, 31)
+    else:
+        return await interaction.response.send_message("❌ `hagas` эсвэл `ehleh`/`duusah`-аа сонгоно уу.",
+                                                       ephemeral=True)
+    if d0 > d1:
+        return await interaction.response.send_message("❌ Эхлэх өдөр дуусахаас хойш байна.", ephemeral=True)
     await interaction.response.defer()
-    res = await db(client.sheets.tootsoo, sar, hagas.value)
+    res = await db(client.sheets.tootsoo, sar, d0, d1)
     if not res:
         return await interaction.followup.send("📋 Ажилчид болон ирцийн бүртгэл алга.")
-    embed = discord.Embed(title=f"📋 Ирцийн тооцоо — {sar} ({hagas.name})", color=0x3498DB)
-    for tab, totals in list(res.items())[:25]:
-        lines = [f"• {t['name']} — {t['days']} өдөр · `{t['hours']:g}ц` · `{t['pay']:,.0f}₮`" for t in totals]
-        embed.add_field(name=f"🏢 {tab}", value="\n".join(lines)[:1024] or "—", inline=False)
-    embed.set_footer(text="Дэлгэрэнгүй нь Ирц Sheet-ийн салбар бүрийн табд")
-    await interaction.followup.send(embed=embed)
+    y, m = map(int, sar.split("-"))
+    await interaction.followup.send(embed=_tootsoo_embed(sar, d0, min(d1, calendar.monthrange(y, m)[1]), res))
 
 
 class CountModal(ui.Modal):

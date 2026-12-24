@@ -772,10 +772,10 @@ class SheetsClient:
                          IRTS_SHEET_ID)
         return "added"
 
-    def tootsoo(self, month: str, half: int) -> dict:
-        """'2026-12', 1 (1-15) | 2 (16-эцэс) → салбар бүрт таб (Excel-ийн хэлбэрээр). {таб: totals}"""
+    def tootsoo(self, month: str, d0: int, d1: int) -> dict:
+        """'2026-12', d0..d1 өдөр (d1 сарын эцсээс хэтэрвэл эцэс) → салбар бүрт таб (Excel-ийн хэлбэрээр). {таб: totals}"""
         y, m = map(int, month.split("-"))
-        d0, d1 = (1, 15) if half == 1 else (16, calendar.monthrange(y, m)[1])
+        d1 = min(d1, calendar.monthrange(y, m)[1])
         tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, month)
         rows = [r for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]
                 if _safe(r, 0)[:7] == month and d0 <= int(_safe(r, 0)[8:10] or 0) <= d1]
