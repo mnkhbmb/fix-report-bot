@@ -1,0 +1,114 @@
+"""
+v3.py — v3 (lof_web/kiosk) системийн хаагдсан ээлж: админ, цаг, орлого. Зөвхөн УНШИНА.
+Дүн нь v3 admin-ы /reports/revenue?shift=<id>-тай ижил дүрмээр бодогдоно ([startedAt, endedAt)).
+
+env:
+  V3_MONGODB_URI  — v3-ийн Mongo, баазын нэртэйгээ (зөвхөн унших эрхтэй хэрэглэгч). Хоосон → унтраалттай.
+  V3_BRANCH_MAP   — "3-peace=<branchId>,9-суис=<branchId>"
+  V3_STAFF_MAP    — "munkhbold=Мөнхболд,..."  (v3 нэвтрэх нэр = Ажилчид табын нэр)
+"""
+
+import os
+from datetime import datetime, timedelta, timezone
+
+from bson import ObjectId
+from pymongo import MongoClient
+
+MAX_HOURS = 17        # шөнийн ээлж 14–16ц гардаг; үүнээс урт бол ээлжээ хаагаагүй гэж үзнэ
+LOOKBACK_HOURS = 24   # bot унтарсан байсан ч энэ хугацааны ээлжийг нөхөж мэдээлнэ
+
+
+def _map(v: str) -> dict:
+    return {k.strip().lower(): x.strip() for k, _, x in (p.partition("=") for p in v.split(","))
+            if k.strip() and x.strip()}
+
+
+BRANCH_MAP = _map(os.environ.get(
+    "V3_BRANCH_MAP", "3-peace=6aab46655508e105ac13cdd6,9-суис=6a40f0eaffc3d2be5184b5b3"))
+STAFF_MAP = _map(os.environ.get("V3_STAFF_MAP", ""))
+_client = None
+
+
+def enabled() -> bool:
+    return bool(os.environ.get("V3_MONGODB_URI") and BRANCH_MAP)
+
+
+def _db():
+    global _client
+    if _client is None:
+        _client = MongoClient(os.environ["V3_MONGODB_URI"], serverSelectionTimeoutMS=5000)
+    return _client.get_default_database()
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)   # pymongo UTC-г tz-гүй буцаадаг
+
+
+def slot(start_ub: datetime) -> tuple[str, str]:
+    """(огноо, Өдөр|Орой) — эхэлсэн өдрөөр нь; шөнө дундаас хойш эхэлсэн бол өмнөх өдрийн Орой."""
+    if 7 <= start_ub.hour < 15:
+        return start_ub.strftime("%Y-%m-%d"), "Өдөр"
+    d = start_ub - timedelta(days=1) if start_ub.hour < 7 else start_ub
+    return d.strftime("%Y-%m-%d"), "Орой"
+
+
+def _sum(col, match: dict, field: str) -> int:
+    r = list(col.aggregate([{"$match": match}, {"$group": {"_id": None, "s": {"$sum": f"${field}"}}}]))
+    return int(r[0]["s"] or 0) if r else 0
+
+
+def summarize(db, s: dict, branch: str) -> dict:
+    end = s.get("endedAt") or _utcnow()
+    base = {"branch": s["branch"], "createdAt": {"$gte": s["startedAt"], "$lt": end}}
+    guest = list(db.sessions.find({**base, "sessionType": "guest"}, {"totalAmount": 1, "paymentRef": 1}))
+    refs = {r for g in guest for r in g.get("paymentRef") or []
+            if isinstance(r, str) and not r.startswith("ADMIN")}
+    pos = _sum(db.orders, {"orderId": {"$in": list(refs)}, "paymentMethod": "pos", "status": "paid"}, "amount") if refs else 0
+    # Цэнэглэлтэд paidAt байхгүй → updatedAt (v3-ийн тайлантай адил)
+    top = {"type": "topup_member", "status": "paid", "branch": s["branch"], "updatedAt": base["createdAt"]}
+    admin = db.admins.find_one({"_id": s["admin"]}, {"username": 1}) or {}
+    start_ub, end_ub = s["startedAt"] + timedelta(hours=8), end + timedelta(hours=8)
+    date, shift = slot(start_ub)
+    r = {
+        "id": str(s["_id"]), "branch": branch, "admin": admin.get("username", "?"), "active": not s.get("endedAt"),
+        "start": start_ub, "end": end_ub, "date": date, "shift": shift,
+        "hours": (end - s["startedAt"]).total_seconds() / 3600,
+        "qr": sum(int(g.get("totalAmount") or 0) for g in guest) - pos, "pos": pos,
+        "top_qr": _sum(db.orders, {**top, "paymentMethod": {"$ne": "pos"}}, "amount"),
+        "top_pos": _sum(db.orders, {**top, "paymentMethod": "pos"}, "amount"),
+        "buffet": _sum(db.buffetorders, {**base, "status": "paid"}, "totalAmount"),
+        "buffet_qpay": _sum(db.buffetorders, {**base, "status": "paid", "paymentMethod": "qpay"}, "totalAmount"),
+        "member": _sum(db.sessions, {**base, "sessionType": "member"}, "totalAmount"),
+        # v3-д "үнэгүй" гэж бүртгэгддэг ч бодит байдлаар админ бэлэн/картаар мөнгөө аваад өгсөн цаг
+        "manual": _sum(db.adminsessionlogs, {**base, "status": "applied", "kind": {"$in": ["create", "extend"]}},
+                       "calculatedAmount"),
+    }
+    r["money"] = r["qr"] + r["pos"] + r["top_qr"] + r["top_pos"] + r["buffet"] + r["manual"]   # member нь цэнэглэлтээр аль хэдийн орсон
+    # Админы гараар дамжсан мөнгө: haalt-ын бэлэн + карт + qpay + зардалтай тулгана. QR шууд дансанд ордог.
+    r["till"] = r["manual"] + r["pos"] + r["top_pos"] + r["buffet"] - r["buffet_qpay"]
+    return r
+
+
+def ended_shifts(skip: set) -> list[dict]:
+    """Сүүлийн LOOKBACK_HOURS-д хаагдсан, skip-д байхгүй ээлжүүд, хуучнаас нь."""
+    db, names = _db(), {ObjectId(v): k for k, v in BRANCH_MAP.items()}
+    q = {"branch": {"$in": list(names)}, "status": "ended",
+         "endedAt": {"$gte": _utcnow() - timedelta(hours=LOOKBACK_HOURS)}}
+    return [summarize(db, s, names[s["branch"]]) for s in db.shifts.find(q).sort("endedAt", 1)
+            if str(s["_id"]) not in skip]
+
+
+def shift_for_haalt(branch: str, hours: int):
+    """/haalt-д: сүүлийн `hours` цагт хаагдсан ээлж, үгүй бол одоо идэвхтэй ээлж. Алдаа/тохиргоогүй → None."""
+    bid = BRANCH_MAP.get((branch or "").lower())
+    if not enabled() or not bid:
+        return None
+    try:
+        db, b = _db(), ObjectId(bid)
+        s = (db.shifts.find_one({"branch": b, "status": "ended",
+                                 "endedAt": {"$gte": _utcnow() - timedelta(hours=hours)}}, sort=[("endedAt", -1)])
+             or db.shifts.find_one({"branch": b, "status": "active"}))
+        return summarize(db, s, branch.lower()) if s else None
+    except Exception as e:
+        print("v3.shift_for_haalt error:", e)
+        return None

@@ -22,6 +22,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone, time as dtime
 from discord.ext import tasks
 import vtms
+import v3
 
 # Локал дээр .env-ийг автоматаар олж уншина; Railway дээр жинхэнэ env var ашиглана.
 load_dotenv()
@@ -96,6 +97,8 @@ class RepairBot(discord.Client):
         from web import start_web
         await start_web(self.sheets, bot=self)
         daily_report.start()
+        if v3.enabled() and TULGALT_CHANNEL_ID:
+            v3_shift_watch.start()
 
 
 client = RepairBot()
@@ -556,12 +559,90 @@ async def send_tulgalt(branch: str, shift: str, h: dict, user):
     channel = client.get_channel(TULGALT_CHANNEL_ID) if TULGALT_CHANNEL_ID else None
     if channel is None:
         return print("tulgalt: TULGALT_CHANNEL_ID хоосон эсвэл суваг олдсонгүй")
+    s = await asyncio.to_thread(v3.shift_for_haalt, branch, vtms.WINDOW_HOURS)
     if branch.lower() not in vtms.BRANCH_MAP:
+        if s:   # хуучин VTMS-гүй, зөвхөн v3-тай салбар
+            embed = discord.Embed(title=f"{SHIFT_EMOJI.get(shift, '🕘')} {h['date']} — {shift} · {branch} · {h['worker']}",
+                                  color=0x3498DB)
+            embed.add_field(name="v3 ↔ haalt", value=v3_haalt_text(h, s), inline=False)
+            return await channel.send(embed=embed)
         if branch.lower() != "түмэн":   # ponytail: VTMS-гүй салбар; өөр нэмэгдвэл энд
             await channel.send(f"⚠ `{branch}` суваг HAALT_BRANCH_MAP-д алга (байгаа: {', '.join(vtms.BRANCH_MAP) or 'хоосон'}) — тулгалт алгаслаа")
         return
     r = await asyncio.to_thread(vtms.find_report, branch)   # Sheets LOCK-гүй — Mongo тусдаа
-    await channel.send(embed=tulgalt_embed(branch, shift, h, r, vtms.WINDOW_HOURS, f"Бүртгэсэн: {user}"))
+    embed = tulgalt_embed(branch, shift, h, r, vtms.WINDOW_HOURS, f"Бүртгэсэн: {user}")
+    if s:
+        embed.add_field(name="v3 ↔ haalt", value=v3_haalt_text(h, s), inline=False)
+    await channel.send(embed=embed)
+
+
+# ── v3: ээлж солигдмогц орлого, ажилласан цаг ─────────────────────────────────
+def _hm(hours: float) -> str:
+    m = round(hours * 60)
+    return f"{m // 60}ц {m % 60:02d}м"
+
+
+def v3_haalt_text(h: dict, s: dict) -> str:
+    """Админы авсан мөнгө: haalt (зардлаа нэмээд) ↔ v3 (админ өгсөн цаг + POS). QR орохгүй."""
+    pos, got = s["pos"] + s["top_pos"], h["cash"] + h["kart"] + h["qpay"] + h["zardal"]
+    diff = got - s["till"]
+    return (f"{s['admin']} · {s['start']:%m/%d %H:%M} → " + ("одоо (⚠ ээлж хаагаагүй)" if s["active"] else f"{s['end']:%m/%d %H:%M}")
+            + f"\nv3: Админ өгсөн цаг `{s['manual']:,}` + POS `{pos:,}` = **`{s['till']:,}₮`**"
+            + f"\nHaalt: Бэлэн+Карт+QPay `{got - h['zardal']:,}` + Зардал `{h['zardal']:,}` = **`{got:,}₮`**"
+            + f"\n**Зөрүү (Haalt − v3)** — `{diff:+,}₮` {'✅' if abs(diff) < TULGALT_TOLERANCE else '❗'}"
+            + f"\nQR (шууд дансанд) `{s['qr'] + s['top_qr']:,}₮`")
+
+
+def v3_shift_embed(s: dict, irts: str) -> discord.Embed:
+    long = s["hours"] > v3.MAX_HOURS
+    lines = [f"🕘 {s['start']:%m/%d %H:%M} → {s['end']:%m/%d %H:%M} · **{_hm(s['hours'])}**" + (" ⚠ хэт урт" if long else ""),
+             f"QR `{s['qr']:,}` · POS `{s['pos']:,}`",
+             f"Цэнэглэлт: QR `{s['top_qr']:,}` · POS `{s['top_pos']:,}`"]
+    lines.append(f"Бэлэн/карт (админ өгсөн цаг) `{s['manual']:,}`")
+    if s["buffet"]:
+        lines.append(f"Буфет `{s['buffet']:,}`")
+    lines += [f"**💰 Нийт орсон — `{s['money']:,}₮`**",
+              f"Гишүүний данснаас `{s['member']:,}₮` (нийтэд ороогүй)", irts]
+    embed = discord.Embed(title=f"{'🌅' if s['shift'] == 'Өдөр' else '🌙'} {s['branch']} — {s['shift']} ээлж хаагдлаа · {s['admin']}",
+                          description="\n".join(lines), color=0xE67E22 if long else 0x2ECC71)
+    embed.set_footer(text=f"v3:{s['id']}")   # restart хийхэд аль ээлжийг мэдээлснээ эндээс уншина
+    return embed
+
+
+async def v3_irts(s: dict) -> str:
+    """Бодит цагийг Ирц табд бичээд, мессежид гаргах нэг мөр буцаана."""
+    if s["hours"] > v3.MAX_HOURS:
+        return f"⚠ Ирцэд бичээгүй: {v3.MAX_HOURS} цагаас урт — ээлжээ хаагаагүй байж магадгүй"
+    name = v3.STAFF_MAP.get(s["admin"].lower())
+    if not name:
+        return f"⚠ Ирцэд бичээгүй: `{s['admin']}` V3_STAFF_MAP-д алга"
+    r = await db(client.sheets.irts_shift, name, s["branch"], s["date"], s["shift"], s["hours"], s["id"])
+    return {"added": f"📋 Ирц: {name} {_hm(s['hours'])}", "exists": f"📋 Ирц: {name} {_hm(s['hours'])}",
+            "manual": f"ℹ Ирц: {name} гараар бүртгэгдсэн — давхар бичээгүй",
+            "no_staff": f"⚠ Ирцэд бичээгүй: `{name}` Ажилчид табын {s['branch']} салбарт алга"}[r]
+
+
+_v3_seen = None   # мэдээлсэн ээлжийн id; None = сувгийн түүхээс уншаагүй
+
+
+@tasks.loop(minutes=1)
+async def v3_shift_watch():
+    global _v3_seen
+    await client.wait_until_ready()
+    channel = client.get_channel(TULGALT_CHANNEL_ID)
+    if channel is None:
+        return
+    try:
+        if _v3_seen is None:
+            after = datetime.now(timezone.utc) - timedelta(hours=v3.LOOKBACK_HOURS + 1)
+            _v3_seen = {e.footer.text[3:] async for m in channel.history(after=after, limit=None)
+                        if m.author == client.user for e in m.embeds if (e.footer.text or "").startswith("v3:")}
+        for s in await asyncio.to_thread(v3.ended_shifts, _v3_seen):
+            if s["hours"] * 60 >= 5 or s["money"] or s["member"]:   # санамсаргүй давхар дарсан хоосон ээлжийг алгасна
+                await channel.send(embed=v3_shift_embed(s, await v3_irts(s)))
+            _v3_seen.add(s["id"])   # илгээсний дараа л; алдаа гарвал дараагийн минутад дахина
+    except Exception as e:   # loop зогсохгүй
+        print("v3_shift_watch error:", e)
 
 
 UB = timezone(timedelta(hours=8))

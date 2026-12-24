@@ -753,6 +753,22 @@ class SheetsClient:
             added.append(f"{p['name']} ({shift}, {_fmt(hours)}ц)")
         return {"added": added, "skipped": skipped}
 
+    def irts_shift(self, name: str, branch: str, date: str, shift: str, hours: float, shift_id: str) -> str:
+        """v3-ийн хаагдсан ээлжийн БОДИТ цаг → "added" | "exists" (энэ ээлж бичигдсэн) | "manual" (/irts-ээр бичсэн) | "no_staff"."""
+        p = next((p for p in self.get_staff(branch) if p["name"].lower() == name.lower()), None)
+        if not p:
+            return "no_staff"
+        tab, note = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, date[:7]), f"v3:{shift_id}"
+        mine = [_safe(r, 7) for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]
+                if (_safe(r, 0), _safe(r, 1), _safe(r, 2).lower(), _safe(r, 3)) == (date, p["name"], p["branch"], shift)]
+        if note in mine:
+            return "exists"
+        if any(not x.startswith("v3:") for x in mine):   # гараар бичсэн бол цагийг давхар тооцохгүй
+            return "manual"
+        self._append_row(tab, [date, p["name"], p["branch"], shift, _fmt(round(hours, 2)), _fmt(p["rate"]), "v3", note],
+                         IRTS_SHEET_ID)
+        return "added"
+
     def tootsoo(self, month: str, half: int) -> dict:
         """'2026-12', 1 (1-15) | 2 (16-эцэс) → салбар бүрт таб (Excel-ийн хэлбэрээр). {таб: totals}"""
         y, m = map(int, month.split("-"))
