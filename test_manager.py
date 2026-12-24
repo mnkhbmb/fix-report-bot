@@ -103,4 +103,14 @@ from datetime import datetime as D
 import v3
 assert v3.slot(D(2026, 12, 17, 9, 7)) == ("2026-12-17", "Өдөр") and v3.slot(D(2026, 12, 17, 18, 43)) == ("2026-12-17", "Орой")
 assert v3.slot(D(2026, 12, 17, 6, 23)) == ("2026-12-16", "Орой")
+# Haalt-ын мөрөнд системийн report + томьёо (K:M), хуучин толгойд K:M нэмнэ
+s.data["Тооцоо-x"] = [["Өглөө"], sh.TOO_HEADERS, ["2026.12.24", "Мөнхболд", "31500"], ["Орой"], sh.TOO_HEADERS, ["2026.12.24", "Б"]]
+sent = []
+class _V:
+    def batchUpdate(self, spreadsheetId, body): sent.append(body); return self
+    def execute(self): pass
+s.svc = type("Svc", (), {"values": lambda self: _V()})()
+assert s.set_haalt_report("x", "Орой", "2026.12.24", 7000) and not s.set_haalt_report("x", "Бүтэн гараа", "2026.12.24", 1)
+d = sent[0]["data"]
+assert d[0] == {"range": "'Тооцоо-x'!K6:M6", "values": [[7000, "=K6-G6-F6-D6", "=C6-L6"]]} and [x["range"] for x in d[1:]] == ["'Тооцоо-x'!K2:M2", "'Тооцоо-x'!K5:M5"]
 print("ok")

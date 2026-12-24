@@ -104,6 +104,8 @@ TOO_HEADERS = [
     "Огноо", "Ажилтан", "Бэлэн мөнгө", "Зардал", "Зардлын задаргаа",
     "Mobile qpay", "Карт данс", "Нийт орлого", "Бүртгэсэн"
 ]
+# K:M — системийн дүн (Excel шиг): report, байх ёстой = report − карт − qpay − зардал, илүү = бэлэн − байх ёстой
+TOO_REPORT_HEADERS = ["Систем report", "Байх ёстой", "Илүү (−дутуу)"]
 # Салбарт нэг tab, доор нь ээлж бүрийн блок дараалж (нягтлангийн зураг шиг)
 SHIFTS = ["Өглөө", "Орой", "Бүтэн гараа"]
 AGU_HEADERS = ["Зүйл", "Тоо", "Сүүлд шинэчилсэн", "Тэмдэглэл", "Ангилал"]
@@ -1025,7 +1027,7 @@ class SheetsClient:
         values = []
         for sh in SHIFTS:
             values.append([sh])                                  # блокийн гарчиг
-            values.append(TOO_HEADERS)                           # толгой
+            values.append(TOO_HEADERS + [""] + TOO_REPORT_HEADERS)   # толгой (J = ээлжийн тэмдэг)
             values += [[f"{dt.year}.{dt.month}.{d}"] for d in range(1, ndays + 1)]
         self.svc.values().append(
             spreadsheetId=REPORT_SHEET_ID,
@@ -1043,6 +1045,20 @@ class SheetsClient:
             valueInputOption="RAW",
             body={"values": [values]}
         ).execute()
+
+    def set_haalt_report(self, branch: str, shift: str, date_str: str, report: int) -> bool:
+        """Haalt-ын мөрийн K:M-д системийн report + томьёо бичнэ (засвал Sheet өөрөө дахин бодно)."""
+        tab = f"{TOO_PREFIX}{branch}"
+        rows = self._get_rows(tab, REPORT_SHEET_ID)
+        n = self._find_haalt_row(rows, shift, date_str)
+        if not n:
+            return False
+        data = [{"range": f"'{tab}'!K{n}:M{n}", "values": [[report, f"=K{n}-G{n}-F{n}-D{n}", f"=C{n}-L{n}"]]}]
+        data += [{"range": f"'{tab}'!K{i}:M{i}", "values": [TOO_REPORT_HEADERS]}   # хуучин табын толгой
+                 for i, r in enumerate(rows, start=1) if r and r[0] == "Огноо" and _safe(r, 10) != TOO_REPORT_HEADERS[0]]
+        self.svc.values().batchUpdate(spreadsheetId=REPORT_SHEET_ID,
+                                      body={"valueInputOption": "USER_ENTERED", "data": data}).execute()
+        return True
 
     @staticmethod
     def _find_haalt_row(rows: list, shift: str, date_str: str):

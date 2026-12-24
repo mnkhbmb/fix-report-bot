@@ -558,10 +558,17 @@ def tulgalt_embed(branch: str, shift: str, h: dict, r, hours: int, footer: str):
 
 
 async def send_tulgalt(branch: str, shift: str, h: dict, user):
+    s = await asyncio.to_thread(v3.shift_for_haalt, branch, vtms.WINDOW_HOURS)
+    r = await asyncio.to_thread(vtms.find_report, branch) if branch.lower() in vtms.BRANCH_MAP else None
+    report = s["till"] if s else (r["total"] if r else None)   # (а): v3 бол админы гараар дамжих мөнгө (QR орохгүй)
+    if report is not None:
+        try:
+            await db(client.sheets.set_haalt_report, branch, shift, h["date"], report)
+        except Exception as e:
+            print("set_haalt_report error:", e)
     channel = client.get_channel(TULGALT_CHANNEL_ID) if TULGALT_CHANNEL_ID else None
     if channel is None:
         return print("tulgalt: TULGALT_CHANNEL_ID хоосон эсвэл суваг олдсонгүй")
-    s = await asyncio.to_thread(v3.shift_for_haalt, branch, vtms.WINDOW_HOURS)
     if branch.lower() not in vtms.BRANCH_MAP:
         if s:   # хуучин VTMS-гүй, зөвхөн v3-тай салбар
             embed = discord.Embed(title=f"{SHIFT_EMOJI.get(shift, '🕘')} {h['date']} — {shift} · {branch} · {h['worker']}",
@@ -571,7 +578,6 @@ async def send_tulgalt(branch: str, shift: str, h: dict, user):
         if branch.lower() != "түмэн":   # ponytail: VTMS-гүй салбар; өөр нэмэгдвэл энд
             await channel.send(f"⚠ `{branch}` суваг HAALT_BRANCH_MAP-д алга (байгаа: {', '.join(vtms.BRANCH_MAP) or 'хоосон'}) — тулгалт алгаслаа")
         return
-    r = await asyncio.to_thread(vtms.find_report, branch)   # Sheets LOCK-гүй — Mongo тусдаа
     embed = tulgalt_embed(branch, shift, h, r, vtms.WINDOW_HOURS, f"Бүртгэсэн: {user}")
     if s:
         embed.add_field(name="v3 ↔ haalt", value=v3_haalt_text(h, s), inline=False)
