@@ -799,13 +799,17 @@ class SheetsClient:
         return [p["name"] for p in people]
 
     def irts_add(self, branch: str, picks: list, by: str) -> dict:
-        """picks = [(staff dict, "Өдөр"|"Орой")]. Өнөөдөр давхар бүртгэхгүй."""
-        tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID)
-        today = _now()[:10]
-        seen = {(_safe(r, 0), _safe(r, 1), _safe(r, 2).lower(), _safe(r, 3))
-                for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]}
-        added, skipped = [], []
+        """picks = [(staff dict, "Өдөр"|"Орой")]. Өнөөдөр давхар бүртгэхгүй.
+        Шөнө 00-07 цагт бүртгэсэн Орой = өмнөх өдрийн орой (v3.slot-той адил → v3 бодит цаг зөв мөрийг сольно)."""
+        now = datetime.strptime(_now()[:16], "%Y-%m-%d %H:%M")
+        tabs, added, skipped = {}, [], []
         for p, shift in picks:
+            today = (now - timedelta(days=1) if shift == "Орой" and now.hour < 7 else now).strftime("%Y-%m-%d")
+            if today[:7] not in tabs:
+                t = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, today[:7])
+                tabs[today[:7]] = (t, {(_safe(r, 0), _safe(r, 1), _safe(r, 2).lower(), _safe(r, 3))
+                                       for r in self._get_rows(t, IRTS_SHEET_ID)[1:]})
+            tab, seen = tabs[today[:7]]
             b = p.get("branch") or branch   # ажилтны өөрийн салбараар (4-ps сувгаас 4-муисын үйлчлэгч)
             if (today, p["name"], b.lower(), shift) in seen:
                 skipped.append(p["name"]); continue

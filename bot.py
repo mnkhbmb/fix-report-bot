@@ -812,8 +812,6 @@ async def irts_cmd(interaction: discord.Interaction):
     staff = await db(client.sheets.get_staff, branch)
     for other, role in IRTS_SHARED.get(branch.lower(), []):   # нэг байранд: нөгөө салбарын үйлчлэгчийг ч бүртгэнэ
         staff += [p for p in await db(client.sheets.get_staff, other) if p["role"] == role]
-    if v3.enabled() and branch.lower() in v3.BRANCH_MAP:   # админы цагийг v3 ээлжээс авна
-        staff = [p for p in staff if p["role"] != "Админ"]
     staff = staff[:25]   # ponytail: Discord select 25 хүртэл
     if not staff:
         return await interaction.followup.send(
