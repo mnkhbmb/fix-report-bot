@@ -264,7 +264,7 @@ def build_haalt_grid(branch: str, entries: dict, y: int, m: int) -> tuple[list, 
     """① админаар (тулгана) · ② шууд дансанд · ③ нийт. Өдөр, Орой тусдаа хүснэгт + сарын нийт.
     → (grid, blocks=[(эхлэх мөр, өдрийн тоо)], нийт хэсгийн мөр)."""
     nd = calendar.monthrange(y, m)[1]
-    grid, blocks, foots = [], [], []
+    grid, blocks, foots, matched = [], [], [], []   # matched: системтэй мөрүүдийн тушаасан (тулгалтад л)
     for sh, title in (("Өдөр", "☀ ӨДӨР 9:00–19:00"), ("Орой", "🌙 ОРОЙ 19:00–9:00")):
         r0 = len(grid)
         blocks.append((r0, nd))
@@ -282,7 +282,8 @@ def build_haalt_grid(branch: str, entries: dict, y: int, m: int) -> tuple[list, 
                          f"=SUM(J{n}:M{n})", f'=IF(C{n}="",H{n},C{n})+N{n}', v("member"), " | ".join(e["notes"])])
         a, b, f = r0 + 3, r0 + 2 + nd, len(grid) + 1
         foots.append(f)
-        grid.append(["Нийт", ""] + [f"=SUM({c}{a}:{c}{b})" for c in "CDEFGH"] + [_tul(f"H{f}", f"C{f}")]
+        matched.append(f'SUMIF(C{a}:C{b},"<>",H{a}:H{b})')
+        grid.append(["Нийт", ""] + [f"=SUM({c}{a}:{c}{b})" for c in "CDEFGH"] + [_tul(matched[-1], f"C{f}")]
                     + [f"=SUM({c}{a}:{c}{b})" for c in "JKLMNOP"])
         grid += [[], []]
     s0 = len(grid)
@@ -291,7 +292,7 @@ def build_haalt_grid(branch: str, entries: dict, y: int, m: int) -> tuple[list, 
     grid.append(["", "", "Систем: админаар", "", "", "", "Зардал", "Админ тушаасан", "Тулгалт", "", "", "", "",
                  "Шууд дансанд", "Нийт орлого"])
     sm = len(grid) + 1
-    grid.append(["", "", plus("C"), "", "", "", plus("G"), plus("H"), _tul(f"H{sm}", f"C{sm}"), "", "", "", "",
+    grid.append(["", "", plus("C"), "", "", "", plus("G"), plus("H"), _tul("+".join(matched), f"C{sm}"), "", "", "", "",
                  plus("N"), plus("O")])
     return grid, blocks, s0
 
