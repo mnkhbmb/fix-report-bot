@@ -254,10 +254,10 @@ def parse_haalt(rows: list, y: int, m: int) -> dict:
     return out
 
 
-def _tul(a: str, b: str) -> str:
+def _tul(a: str, b: str, empty: str = "") -> str:
     """Тулгалтыг үгээр: ✅ Таарсан / ⚠ X₮ дутуу / ⬆ X₮ илүү (1000₮-өөс бага зөрүү = таарсан)."""
-    a = f"({a})"
-    return (f'=IF({b}="","",IF(ABS({a}-{b})<1000,"✅ Таарсан",IF({a}>{b},"⬆ "&TEXT({a}-{b},"#,##0")&"₮ илүү",'
+    a, empty = f"({a})", empty or f'{b}=""'   # empty: системийн дүнгүй бол хоосон
+    return (f'=IF({empty},"",IF(ABS({a}-{b})<1000,"✅ Таарсан",IF({a}>{b},"⬆ "&TEXT({a}-{b},"#,##0")&"₮ илүү",'
             f'"⚠ "&TEXT({b}-{a},"#,##0")&"₮ дутуу")))')
 
 
@@ -265,7 +265,7 @@ def build_haalt_grid(branch: str, entries: dict, y: int, m: int) -> tuple[list, 
     """① админаар (тулгана) · ② шууд дансанд · ③ нийт. Өдөр, Орой тусдаа хүснэгт + сарын нийт.
     → (grid, blocks=[(эхлэх мөр, өдрийн тоо)], нийт хэсгийн мөр)."""
     nd = calendar.monthrange(y, m)[1]
-    grid, blocks, foots, matched = [], [], [], []   # matched: системтэй мөрүүдийн тушаасан (тулгалтад л)
+    grid, blocks, foots, matched, crange = [], [], [], [], []   # matched: системтэй мөрүүдийн тушаасан (тулгалтад л)
     for sh, title in (("Өдөр", "☀ ӨДӨР 9:00–19:00"), ("Орой", "🌙 ОРОЙ 19:00–9:00")):
         r0 = len(grid)
         blocks.append((r0, nd))
@@ -284,7 +284,9 @@ def build_haalt_grid(branch: str, entries: dict, y: int, m: int) -> tuple[list, 
         a, b, f = r0 + 3, r0 + 2 + nd, len(grid) + 1
         foots.append(f)
         matched.append(f'SUMIF(C{a}:C{b},"<>",H{a}:H{b})')
-        grid.append(["Нийт", ""] + [f"=SUM({c}{a}:{c}{b})" for c in "CDEFGH"] + [_tul(matched[-1], f"C{f}")]
+        crange.append(f"C{a}:C{b}")
+        grid.append(["Нийт", ""] + [f"=SUM({c}{a}:{c}{b})" for c in "CDEFGH"]
+                    + [_tul(matched[-1], f"C{f}", f"COUNT(C{a}:C{b})=0")]
                     + [f"=SUM({c}{a}:{c}{b})" for c in "JKLMNOP"])
         grid += [[], []]
     s0 = len(grid)
@@ -293,7 +295,7 @@ def build_haalt_grid(branch: str, entries: dict, y: int, m: int) -> tuple[list, 
     grid.append(["", "", "Систем: админаар", "", "", "", "Зардал", "Админ тушаасан", "Тулгалт", "", "", "", "",
                  "Шууд дансанд", "Нийт орлого"])
     sm = len(grid) + 1
-    grid.append(["", "", plus("C"), "", "", "", plus("G"), plus("H"), _tul("+".join(matched), f"C{sm}"), "", "", "", "",
+    grid.append(["", "", plus("C"), "", "", "", plus("G"), plus("H"), _tul("+".join(matched), f"C{sm}", f"COUNT({','.join(crange)})=0"), "", "", "", "",
                  plus("N"), plus("O")])
     return grid, blocks, s0
 
