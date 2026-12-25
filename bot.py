@@ -561,11 +561,13 @@ async def send_tulgalt(branch: str, shift: str, h: dict, user):
     s = await asyncio.to_thread(v3.shift_for_haalt, branch, vtms.WINDOW_HOURS)
     r = await asyncio.to_thread(vtms.find_report, branch) if branch.lower() in vtms.BRANCH_MAP else None
     report = s["till"] if s else (r["total"] if r else None)   # (а): v3 бол админы гараар дамжих мөнгө (QR орохгүй)
-    if report is not None:
-        try:
+    try:
+        if report is not None:
             await db(client.sheets.set_haalt_report, branch, shift, h["date"], report)
-        except Exception as e:
-            print("set_haalt_report error:", e)
+        y, m, _ = h["date"].split(".")
+        await db(client.sheets.haalt_month, branch, f"{y}-{int(m):02d}")   # Excel хэлбэрийн сарын таб
+    except Exception as e:
+        print("haalt report/month error:", e)
     channel = client.get_channel(TULGALT_CHANNEL_ID) if TULGALT_CHANNEL_ID else None
     if channel is None:
         return print("tulgalt: TULGALT_CHANNEL_ID хоосон эсвэл суваг олдсонгүй")
