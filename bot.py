@@ -563,7 +563,8 @@ async def send_tulgalt(branch: str, shift: str, h: dict, user):
     report = s["till"] if s else (r["total"] if r else None)   # (а): v3 бол админы гараар дамжих мөнгө (QR орохгүй)
     try:
         if report is not None:
-            await db(client.sheets.set_haalt_report, branch, shift, h["date"], report)
+            await db(client.sheets.set_haalt_report, branch, shift, h["date"], report,
+                     s["qr"] + s["top_qr"] if s else None)
         y, m, _ = h["date"].split(".")
         await db(client.sheets.haalt_month, branch, f"{y}-{int(m):02d}")   # Excel хэлбэрийн сарын таб
     except Exception as e:
