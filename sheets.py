@@ -268,7 +268,7 @@ def build_haalt_grid(branch: str, entries: dict, y: int, m: int) -> tuple[list, 
             # Excel шиг: H = системийн report, G = нэмэлт орлого (гараар), B нийт report = H + G
             grid.append([f"{y}.{m}.{d}", f'=IF(H{n}="","",H{n}+N(G{n}))', e["cash"],
                          f'=IF(B{n}="","",B{n}-E{n})', f"=J{n}+K{n}+L{n}", f'=IF(B{n}="","",C{n}-D{n})', "",
-                         "" if e["report"] is None else e["report"], " + ".join(e["worker"]), e["zardal"], e["qpay"], e["kart"], f"=C{n}+L{n}",
+                         "" if e["report"] is None else e["report"], " + ".join(e["worker"]), e["zardal"], e["qpay"], e["kart"], f"=C{n}+K{n}+L{n}",   # Excel: нийт орлого = бэлэн + qpay + карт
                          "" if e["qr"] is None else e["qr"], f"=M{n}+N{n}"])
         a, b, f = r0 + 3, r0 + 2 + nd, len(grid) + 1
         foots.append(f)
