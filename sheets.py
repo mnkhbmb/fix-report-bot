@@ -104,9 +104,9 @@ TOO_HEADERS = [
     "Огноо", "Ажилтан", "Бэлэн мөнгө", "Зардал", "Зардлын задаргаа",
     "Mobile qpay", "Карт данс", "Нийт орлого", "Бүртгэсэн"
 ]
-# K:N — системийн дүн (Excel шиг): report, байх ёстой = report − карт − qpay − зардал, илүү = бэлэн − байх ёстой,
-# QR = хэрэглэгч шууд дансанд төлсөн (v3: QR + цэнэглэлт QR; админы гараар дамжихгүй)
-TOO_REPORT_HEADERS = ["Систем report", "Байх ёстой", "Илүү (−дутуу)", "QR (шууд дансанд)"]
+# K..R — системийн дүн (v3/VTMS). K = админы гараар дамжих ёстой (v3: админ өгсөн цаг + буфет бэлэн; VTMS: нийт),
+# N..Q = админгүй, шууд дансанд орсон (v3), R = гишүүний данснаас (мэдээлэл). L, M хоосон (хуучин томьёо байсан).
+TOO_REPORT_HEADERS = ["Систем (админаар)", "", "", "Kiosk QR", "POS", "Цэнэглэлт QR", "Цэнэглэлт POS", "Гишүүний данснаас"]
 # Салбарт нэг tab, доор нь ээлж бүрийн блок дараалж (нягтлангийн зураг шиг)
 SHIFTS = ["Өглөө", "Орой", "Бүтэн гараа"]
 AGU_HEADERS = ["Зүйл", "Тоо", "Сүүлд шинэчилсэн", "Тэмдэглэл", "Ангилал"]
@@ -221,15 +221,15 @@ def build_tootsoo(staff: list, rows: list, m: int, d0: int, d1: int, per_line: i
     return out
 
 
-HAALT_VIEW_TAB = "Тооцоо {} {}"   # салбар, YYYY-MM — 7-р сарын Excel-ийн хэлбэр (Тооцоо-{салбар}-аас үүснэ)
-HAALT_VIEW_HEAD = ["", "нийт report", "бэлэн мөнгө", "байх ёстой", "зардал карт данс", "илүү (- нь дутуу)",
-                   "нэмэлт орлого", "report", "", "зардал", "Mobile qpay", "карт данс", "нийт орлого",
-                   "QR (шууд дансанд)", "бодит нийт орлого"]
+HAALT_VIEW_TAB = "Тооцоо {} {}"   # салбар, YYYY-MM — Тооцоо-{салбар}-аас үүснэ
+HAALT_VIEW_HEAD = ["Огноо", "Админ", "Систем: админаар", "Бэлэн", "Карт", "QPay", "Зардал", "Админ тушаасан", "Тулгалт",
+                   "Kiosk QR", "POS", "Цэнэглэлт QR", "Цэнэглэлт POS", "Шууд дансанд",
+                   "Нийт орлого (① + ②)", "Гишүүний данснаас (мэдээлэл)", "Зардлын задаргаа"]
+_DIRECT = (("qr", 13), ("pos", 14), ("tqr", 15), ("tpos", 16), ("member", 17))
 
 
 def parse_haalt(rows: list, y: int, m: int) -> dict:
-    """Тооцоо-{салбар}-ын түүхий мөрүүд → {("Өдөр"|"Орой", өдөр): {worker, cash, zardal, qpay, kart, report}}.
-    Бүтэн гараа → Өдөр. Нэг өдөр/ээлжид хэд байвал нийлүүлнэ."""
+    """Тооцоо-{салбар}-ын түүхий мөрүүд → {("Өдөр"|"Орой", өдөр): {...}}. Бүтэн гараа → Өдөр. Нэг ээлжид хэд байвал нийлүүлнэ."""
     out, cur = {}, None
     for r in rows:
         a = _safe(r, 0).strip()
@@ -241,43 +241,59 @@ def parse_haalt(rows: list, y: int, m: int) -> dict:
             continue
         sh = _safe(r, 9).strip() or cur
         e = out.setdefault(("Орой" if sh == "Орой" else "Өдөр", int(mt[3])),
-                           {"worker": [], "cash": 0, "zardal": 0, "qpay": 0, "kart": 0, "report": None, "qr": None})
+                           {"worker": [], "notes": [], "cash": 0, "zardal": 0, "qpay": 0, "kart": 0, "report": None,
+                            **{k: None for k, _ in _DIRECT}})
         e["worker"].append(_safe(r, 1).strip())
+        if _safe(r, 4).strip():
+            e["notes"].append(_safe(r, 4).strip())
         for k, i in (("cash", 2), ("zardal", 3), ("qpay", 5), ("kart", 6)):
             e[k] += int(_num(_safe(r, i)))
-        for k, i in (("report", 10), ("qr", 13)):
+        for k, i in (("report", 10),) + _DIRECT:
             if _safe(r, i).strip():
                 e[k] = (e[k] or 0) + int(_num(_safe(r, i)))
     return out
 
 
-def build_haalt_grid(branch: str, entries: dict, y: int, m: int) -> tuple[list, list]:
-    """Excel шиг 2 блок (Өдөр 9:00-19:00, Орой 19:00-9:00) → (grid, blocks=[(эхлэх мөр, өдрийн тоо)]). Томьёотой."""
+def _tul(a: str, b: str) -> str:
+    """Тулгалтыг үгээр: ✅ Таарсан / ⚠ X₮ дутуу / ⬆ X₮ илүү (1000₮-өөс бага зөрүү = таарсан)."""
+    return (f'=IF({b}="","",IF(ABS({a}-{b})<1000,"✅ Таарсан",IF({a}>{b},"⬆ "&TEXT({a}-{b},"#,##0")&"₮ илүү",'
+            f'"⚠ "&TEXT({b}-{a},"#,##0")&"₮ дутуу")))')
+
+
+def build_haalt_grid(branch: str, entries: dict, y: int, m: int) -> tuple[list, list, int]:
+    """① админаар (тулгана) · ② шууд дансанд · ③ нийт. Өдөр, Орой тусдаа хүснэгт + сарын нийт.
+    → (grid, blocks=[(эхлэх мөр, өдрийн тоо)], нийт хэсгийн мөр)."""
     nd = calendar.monthrange(y, m)[1]
     grid, blocks, foots = [], [], []
-    for sh, label in (("Өдөр", "өдөр\n9:00-19:00"), ("Орой", "орой\n19:00-9:00")):
+    for sh, title in (("Өдөр", "☀ ӨДӨР 9:00–19:00"), ("Орой", "🌙 ОРОЙ 19:00–9:00")):
         r0 = len(grid)
         blocks.append((r0, nd))
-        grid.append([branch] + [""] * 7 + ["Гараа"])
-        grid.append(HAALT_VIEW_HEAD[:8] + [label] + HAALT_VIEW_HEAD[9:])
+        grid.append([f"{branch} · {title}", "", "① АДМИНААР ДАМЖСАН (админ хариуцна)", "", "", "", "", "", "",
+                     "② АДМИНГҮЙ — ШУУД ДАНСАНД", "", "", "", "", "③ НИЙТ"])
+        grid.append(list(HAALT_VIEW_HEAD))
         for d in range(1, nd + 1):
             n, e = len(grid) + 1, entries.get((sh, d))
             if not e:
                 grid.append([f"{y}.{m}.{d}"])
                 continue
-            # Excel шиг: H = системийн report, G = нэмэлт орлого (гараар), B нийт report = H + G
-            grid.append([f"{y}.{m}.{d}", f'=IF(H{n}="","",H{n}+N(G{n}))', e["cash"],
-                         f'=IF(B{n}="","",B{n}-E{n})', f"=J{n}+K{n}+L{n}", f'=IF(B{n}="","",C{n}-D{n})', "",
-                         "" if e["report"] is None else e["report"], " + ".join(e["worker"]), e["zardal"], e["qpay"], e["kart"], f"=C{n}+K{n}+L{n}",   # Excel: нийт орлого = бэлэн + qpay + карт
-                         "" if e["qr"] is None else e["qr"], f"=M{n}+N{n}"])
+            v = lambda k: "" if e[k] is None else e[k]
+            grid.append([f"{y}.{m}.{d}", " + ".join(e["worker"]), v("report"), e["cash"], e["kart"], e["qpay"], e["zardal"],
+                         f"=D{n}+E{n}+F{n}+G{n}", _tul(f"H{n}", f"C{n}"), v("qr"), v("pos"), v("tqr"), v("tpos"),
+                         f"=SUM(J{n}:M{n})", f'=IF(C{n}="",H{n},C{n})+N{n}', v("member"), " | ".join(e["notes"])])
         a, b, f = r0 + 3, r0 + 2 + nd, len(grid) + 1
         foots.append(f)
-        grid.append([""] + [f"=SUM({c}{a}:{c}{b})" if c in "BCFGHJKLMNO" else "" for c in "BCDEFGHIJKLMNO"])
+        grid.append(["Нийт", ""] + [f"=SUM({c}{a}:{c}{b})" for c in "CDEFGH"] + [_tul(f"H{f}", f"C{f}")]
+                    + [f"=SUM({c}{a}:{c}{b})" for c in "JKLMNOP"])
         grid += [[], []]
-    grid[1] += ["", "НИЙТ ОРЛОГО", "QR (шууд дансанд)", "БОДИТ НИЙТ ОРЛОГО"]
-    grid[2] += ["", "=" + "+".join(f"M{f}" for f in foots), "=" + "+".join(f"N{f}" for f in foots),
-                "=" + "+".join(f"O{f}" for f in foots)]
-    return grid, blocks
+    s0 = len(grid)
+    plus = lambda c: "=" + "+".join(f"{c}{f}" for f in foots)
+    grid.append([f"{branch} · САРЫН НИЙТ (өдөр + орой)"])
+    grid.append(["", "", "Систем: админаар", "", "", "", "Зардал", "Админ тушаасан", "Тулгалт", "", "", "", "",
+                 "Шууд дансанд", "Нийт орлого"])
+    sm = len(grid) + 1
+    grid.append(["", "", plus("C"), "", "", "", plus("G"), plus("H"), _tul(f"H{sm}", f"C{sm}"), "", "", "", "",
+                 plus("N"), plus("O")])
+    return grid, blocks, s0
 
 
 def _num(v: str) -> float:
@@ -896,11 +912,11 @@ class SheetsClient:
         self.svc.batchUpdate(spreadsheetId=IRTS_SHEET_ID, body={"requests": reqs}).execute()
 
     def haalt_month(self, branch: str, month: str = "") -> str:
-        """Тооцоо-{салбар}-аас 7-р сарын Excel хэлбэрийн сарын таб үүсгэнэ/шинэчилнэ. Табын нэрийг буцаана."""
+        """Тооцоо-{салбар}-аас сарын тооцооны таб (①②③, өдөр/орой тусдаа) үүсгэнэ/шинэчилнэ. Табын нэрийг буцаана."""
         month = month or _now()[:7]
         y, m = map(int, month.split("-"))
         rows = self._get_rows(f"{TOO_PREFIX}{branch}", REPORT_SHEET_ID)
-        grid, blocks = build_haalt_grid(branch, parse_haalt(rows, y, m), y, m)
+        grid, blocks, s0 = build_haalt_grid(branch, parse_haalt(rows, y, m), y, m)
         name = HAALT_VIEW_TAB.format(branch, month)
         ids = {x["properties"]["title"]: x["properties"]["sheetId"]
                for x in self.svc.get(spreadsheetId=REPORT_SHEET_ID).execute()["sheets"]}
@@ -911,40 +927,61 @@ class SheetsClient:
         self.svc.values().clear(spreadsheetId=REPORT_SHEET_ID, range=f"'{name}'!A:Z").execute()
         self.svc.values().update(spreadsheetId=REPORT_SHEET_ID, range=f"'{name}'!A1",
                                  valueInputOption="USER_ENTERED", body={"values": grid}).execute()
-        self._style_haalt(ids[name], blocks, y, m)
+        self._style_haalt(ids[name], blocks, s0, y, m)
         return name
 
-    def _style_haalt(self, sid: int, blocks: list, y: int, m: int):
-        """7-р сарын Excel шиг: ягаан-нил өнгө, амралтын өдөр бараан, ₮ формат."""
-        LIGHT, DARK, TOP = (0.85, 0.82, 0.93), (0.71, 0.65, 0.84), (0.56, 0.49, 0.76)
+    def _style_haalt(self, sid: int, blocks: list, s0: int, y: int, m: int):
+        """① ногоон, ② цэнхэр, ③ ягаан, амралтын өдөр бараан, нийт мөр саарал, ₮ формат."""
+        G1, G1D, G2, G2D, G3, GR, FT = ((0.85, 0.93, 0.83), (0.76, 0.87, 0.73), (0.81, 0.89, 0.97), (0.71, 0.81, 0.92),
+                                        (0.85, 0.82, 0.93), (0.93, 0.93, 0.93), (0.75, 0.75, 0.75))
 
         def cell(r0, r1, c0, c1, fmt):
             return {"repeatCell": {"range": {"sheetId": sid, "startRowIndex": r0, "endRowIndex": r1,
                                              "startColumnIndex": c0, "endColumnIndex": c1},
                                    "cell": {"userEnteredFormat": fmt}, "fields": "userEnteredFormat"}}
+
+        def merge(r, c0, c1):
+            return {"mergeCells": {"range": {"sheetId": sid, "startRowIndex": r, "endRowIndex": r + 1,
+                                             "startColumnIndex": c0, "endColumnIndex": c1}, "mergeType": "MERGE_ALL"}}
         bg = lambda c: {"backgroundColorStyle": {"rgbColor": dict(zip(("red", "green", "blue"), c))}}
-        money = {"numberFormat": {"type": "CURRENCY", "pattern": "₮#,##0;-₮#,##0"}}
-        reqs = [{"unmergeCells": {"range": {"sheetId": sid}}}, cell(0, 200, 0, 20, {})]
+        money = {"numberFormat": {"type": "CURRENCY", "pattern": "₮#,##0"}}
+        B, C, W = {"textFormat": {"bold": True}}, {"horizontalAlignment": "CENTER"}, {"wrapStrategy": "WRAP",
+                                                                                    "verticalAlignment": "MIDDLE"}
+        reqs = [{"unmergeCells": {"range": {"sheetId": sid}}}, cell(0, 300, 0, 26, {})]
         for r0, nd in blocks:
-            reqs += [
-                {"mergeCells": {"range": {"sheetId": sid, "startRowIndex": r0, "endRowIndex": r0 + 1,
-                                          "startColumnIndex": 0, "endColumnIndex": 8}, "mergeType": "MERGE_ALL"}},
-                cell(r0, r0 + 1, 0, 15, {**bg(LIGHT), "horizontalAlignment": "CENTER", "textFormat": {"bold": True}}),
-                cell(r0 + 1, r0 + 2, 0, 15, {**bg(LIGHT), "horizontalAlignment": "CENTER", "wrapStrategy": "WRAP",
-                                             "verticalAlignment": "BOTTOM"}),
-            ]
+            f = r0 + 2 + nd
+            reqs += [merge(r0, 0, 2), merge(r0, 2, 9), merge(r0, 9, 14), merge(r0, 14, 16),
+                     cell(r0, r0 + 2, 0, 2, {**bg(GR), **B, **C, **W}), cell(r0, r0 + 2, 2, 9, {**bg(G1), **B, **C, **W}),
+                     cell(r0, r0 + 2, 9, 14, {**bg(G2), **B, **C, **W}), cell(r0, r0 + 2, 14, 16, {**bg(G3), **B, **C, **W}),
+                     cell(r0, r0 + 2, 16, 17, {**bg(GR), **B, **C, **W})]
             for d in range(1, nd + 1):
-                weekend = calendar.weekday(y, m, d) >= 5
-                reqs.append(cell(r0 + 1 + d, r0 + 2 + d, 0, 15, {**bg(DARK if weekend else LIGHT), **money,
-                                                                 "horizontalAlignment": "RIGHT"}))
-                reqs.append(cell(r0 + 1 + d, r0 + 2 + d, 8, 9, {**bg(DARK if weekend else LIGHT),
-                                                                "textFormat": {"italic": True}}))
-            reqs.append(cell(r0 + 2 + nd, r0 + 3 + nd, 0, 15, {**bg(LIGHT), **money, "textFormat": {"bold": True}}))
-        reqs += [cell(1, 2, 16, 19, {**bg(TOP), "textFormat": {"bold": True}, "wrapStrategy": "WRAP"}),
-                 cell(2, 3, 16, 19, {**bg(LIGHT), **money, "textFormat": {"bold": True}}),
-                 {"updateDimensionProperties": {"range": {"sheetId": sid, "dimension": "COLUMNS",
-                                                          "startIndex": 0, "endIndex": 19},
-                                                "properties": {"pixelSize": 95}, "fields": "pixelSize"}}]
+                we, r = calendar.weekday(y, m, d) >= 5, r0 + 1 + d
+                reqs += [cell(r, r + 1, 0, 2, {**bg(FT if we else GR), "textFormat": {"italic": True}}),
+                         cell(r, r + 1, 2, 8, {**bg(G1D if we else G1), **money}),
+                         cell(r, r + 1, 8, 9, {**bg(G1D if we else G1), **B, **C}),
+                         cell(r, r + 1, 9, 14, {**bg(G2D if we else G2), **money}),
+                         cell(r, r + 1, 14, 15, {**bg(G3), **money, **B}),
+                         cell(r, r + 1, 15, 16, {**bg(GR), **money, "textFormat": {"italic": True}}),
+                         cell(r, r + 1, 16, 17, {"textFormat": {"fontSize": 8}})]
+            reqs += [cell(f, f + 1, 0, 16, {**bg(FT), **money, **B}), cell(f, f + 1, 8, 9, {**bg(FT), **B, **C}),
+                     {"updateDimensionProperties": {"range": {"sheetId": sid, "dimension": "ROWS", "startIndex": r0,
+                                                              "endIndex": r0 + 2},
+                                                    "properties": {"pixelSize": 40}, "fields": "pixelSize"}}]
+        reqs += [cell(s0, s0 + 1, 0, 8, {"textFormat": {"bold": True, "fontSize": 12}}),
+                 cell(s0 + 1, s0 + 2, 2, 15, {**bg(G3), **B, **C, **W}),
+                 cell(s0 + 2, s0 + 3, 2, 15, {**bg(G3), **money, "textFormat": {"bold": True, "fontSize": 12}}),
+                 cell(s0 + 2, s0 + 3, 8, 9, {**bg(G3), **B, **C}),
+                 {"updateDimensionProperties": {"range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": 0,
+                                                          "endIndex": 16},
+                                                "properties": {"pixelSize": 100}, "fields": "pixelSize"}},
+                 {"updateDimensionProperties": {"range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": 8,
+                                                          "endIndex": 9},
+                                                "properties": {"pixelSize": 140}, "fields": "pixelSize"}},
+                 {"updateDimensionProperties": {"range": {"sheetId": sid, "dimension": "COLUMNS", "startIndex": 16,
+                                                          "endIndex": 17},
+                                                "properties": {"pixelSize": 360}, "fields": "pixelSize"}},
+                 {"updateSheetProperties": {"properties": {"sheetId": sid, "gridProperties": {"frozenColumnCount": 2}},
+                                            "fields": "gridProperties.frozenColumnCount"}}]
         self.svc.batchUpdate(spreadsheetId=REPORT_SHEET_ID, body={"requests": reqs}).execute()
 
     # ── Тооллого ──────────────────────────────────────────────────────────────
@@ -1162,19 +1199,19 @@ class SheetsClient:
             body={"values": [values]}
         ).execute()
 
-    def set_haalt_report(self, branch: str, shift: str, date_str: str, report: int, qr: int | None = None) -> bool:
-        """Haalt-ын мөрийн K:N-д системийн report + томьёо (+ QR) бичнэ (засвал Sheet өөрөө дахин бодно)."""
+    def set_haalt_report(self, branch: str, shift: str, date_str: str, admin: int, direct: dict | None = None) -> bool:
+        """Haalt-ын мөрийн K..R-д системийн дүн: K админаар, N..R шууд дансанд (v3; qr/pos/tqr/tpos/member)."""
         tab = f"{TOO_PREFIX}{branch}"
         rows = self._get_rows(tab, REPORT_SHEET_ID)
         n = self._find_haalt_row(rows, shift, date_str)
         if not n:
             return False
-        data = [{"range": f"'{tab}'!K{n}:N{n}",
-                 "values": [[report, f"=K{n}-G{n}-F{n}-D{n}", f"=C{n}-L{n}", "" if qr is None else qr]]}]
-        data += [{"range": f"'{tab}'!K{i}:N{i}", "values": [TOO_REPORT_HEADERS]}   # хуучин табын толгой
-                 for i, r in enumerate(rows, start=1) if r and r[0] == "Огноо" and _safe(r, 13) != TOO_REPORT_HEADERS[3]]
+        d = direct or {}
+        data = [{"range": f"'{tab}'!K{n}:R{n}", "values": [[admin, "", ""] + [d.get(k, "") for k, _ in _DIRECT]]}]
+        data += [{"range": f"'{tab}'!K{i}:R{i}", "values": [TOO_REPORT_HEADERS]}   # толгой
+                 for i, r in enumerate(rows, start=1) if r and r[0] == "Огноо" and _safe(r, 17) != TOO_REPORT_HEADERS[7]]
         self.svc.values().batchUpdate(spreadsheetId=REPORT_SHEET_ID,
-                                      body={"valueInputOption": "USER_ENTERED", "data": data}).execute()
+                                      body={"valueInputOption": "RAW", "data": data}).execute()
         return True
 
     @staticmethod

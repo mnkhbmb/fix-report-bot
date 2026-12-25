@@ -560,11 +560,10 @@ def tulgalt_embed(branch: str, shift: str, h: dict, r, hours: int, footer: str):
 async def send_tulgalt(branch: str, shift: str, h: dict, user):
     s = await asyncio.to_thread(v3.shift_for_haalt, branch, vtms.WINDOW_HOURS)
     r = await asyncio.to_thread(vtms.find_report, branch) if branch.lower() in vtms.BRANCH_MAP else None
-    report = s["till"] if s else (r["total"] if r else None)   # (а): v3 бол админы гараар дамжих мөнгө (QR орохгүй)
+    report = s["till"] if s else (r["total"] if r else None)   # v3: админаар дамжих; VTMS: нийт
     try:
         if report is not None:
-            await db(client.sheets.set_haalt_report, branch, shift, h["date"], report,
-                     s["qr"] + s["top_qr"] if s else None)
+            await db(client.sheets.set_haalt_report, branch, shift, h["date"], report, s["direct"] if s else None)
         y, m, _ = h["date"].split(".")
         await db(client.sheets.haalt_month, branch, f"{y}-{int(m):02d}")   # Excel хэлбэрийн сарын таб
     except Exception as e:
@@ -593,15 +592,18 @@ def _hm(hours: float) -> str:
     return f"{m // 60}ц {m % 60:02d}м"
 
 
+def _tul_text(got: int, want: int) -> str:
+    d = got - want
+    return "✅ Таарсан" if abs(d) < TULGALT_TOLERANCE else (f"⬆ {d:,}₮ илүү" if d > 0 else f"⚠ {-d:,}₮ дутуу")
+
+
 def v3_haalt_text(h: dict, s: dict) -> str:
-    """Админы авсан мөнгө: haalt (зардлаа нэмээд) ↔ v3 (админ өгсөн цаг + POS). QR орохгүй."""
-    pos, got = s["pos"] + s["top_pos"], h["cash"] + h["kart"] + h["qpay"] + h["zardal"]
-    diff = got - s["till"]
+    """① админаар (v3 админ өгсөн цаг ↔ haalt) тулгана, ② админгүй орлого (kiosk QR, POS, цэнэглэлт) зүгээр харуулна."""
+    got, direct = h["cash"] + h["kart"] + h["qpay"] + h["zardal"], sum(v for k, v in s["direct"].items() if k != "member")
     return (f"{s['admin']} · {s['start']:%m/%d %H:%M} → " + ("одоо (⚠ ээлж хаагаагүй)" if s["active"] else f"{s['end']:%m/%d %H:%M}")
-            + f"\nv3: Админ өгсөн цаг `{s['manual']:,}` + POS `{pos:,}` = **`{s['till']:,}₮`**"
-            + f"\nHaalt: Бэлэн+Карт+QPay `{got - h['zardal']:,}` + Зардал `{h['zardal']:,}` = **`{got:,}₮`**"
-            + f"\n**Зөрүү (Haalt − v3)** — `{diff:+,}₮` {'✅' if abs(diff) < TULGALT_TOLERANCE else '❗'}"
-            + f"\nQR (шууд дансанд) `{s['qr'] + s['top_qr']:,}₮`")
+            + f"\n**① Админаар:** v3 `{s['till']:,}₮` ↔ haalt `{got:,}₮` (бэлэн+карт+QPay+зардал) — **{_tul_text(got, s['till'])}**"
+            + f"\n**② Админгүй орлого** (kiosk QR + POS + цэнэглэлт) — `{direct:,}₮`"
+            + f"\n**③ Нийт орлого** — `{s['till'] + direct:,}₮`")
 
 
 def v3_shift_embed(s: dict, irts: str) -> discord.Embed:

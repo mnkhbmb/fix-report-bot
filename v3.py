@@ -84,8 +84,11 @@ def summarize(db, s: dict, branch: str) -> dict:
                        "calculatedAmount"),
     }
     r["money"] = r["qr"] + r["pos"] + r["top_qr"] + r["top_pos"] + r["buffet"] + r["manual"]   # member нь цэнэглэлтээр аль хэдийн орсон
-    # Админы гараар дамжсан мөнгө: haalt-ын бэлэн + карт + qpay + зардалтай тулгана. QR шууд дансанд ордог.
-    r["till"] = r["manual"] + r["pos"] + r["top_pos"] + r["buffet"] - r["buffet_qpay"]
+    # Админы гараар дамжсан мөнгө (админ өгсөн цаг + буфет бэлэн): haalt-ын бэлэн + карт + qpay + зардалтай тулгана.
+    # Kiosk QR, POS, цэнэглэлт нь админгүй — шууд дансанд (/haalt-ын картад ордоггүй нь 12/25-нд батлагдсан)
+    r["till"] = r["manual"] + r["buffet"] - r["buffet_qpay"]
+    r["direct"] = {"qr": r["qr"] + r["buffet_qpay"], "pos": r["pos"], "tqr": r["top_qr"], "tpos": r["top_pos"],
+                   "member": r["member"]}
     return r
 
 
