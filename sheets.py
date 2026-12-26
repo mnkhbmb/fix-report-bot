@@ -24,6 +24,7 @@ import re
 import json
 import base64
 import calendar
+import math
 import time
 import asyncio
 import threading
@@ -849,12 +850,13 @@ class SheetsClient:
                 if (_safe(r, 0), _safe(r, 1), _safe(r, 2).lower(), _safe(r, 3)) == (date, p["name"], p["branch"], shift)}
         if note in mine.values():
             return "exists"
+        hours = math.ceil(round(hours, 4))   # ponytail: бодит цагийг дээш бүхэлдэнэ (8.1 → 9)
         manual = next((i for i, x in mine.items() if not x.startswith("v3:")), None)
         if manual:   # /irts-ээр тогтмол цагаар бичсэн → v3-ийн бодит цагаар солино (давхар тооцохгүй)
-            for col, val in (("E", _fmt(round(hours, 2))), ("G", "v3"), ("H", note)):
+            for col, val in (("E", _fmt(hours)), ("G", "v3"), ("H", note)):
                 self._update_cell(tab, manual, col, val, IRTS_SHEET_ID)
             return "replaced"
-        self._append_row(tab, [date, p["name"], p["branch"], shift, _fmt(round(hours, 2)), _fmt(p["rate"]), "v3", note],
+        self._append_row(tab, [date, p["name"], p["branch"], shift, _fmt(hours), _fmt(p["rate"]), "v3", note],
                          IRTS_SHEET_ID)
         return "added"
 

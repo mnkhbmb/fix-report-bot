@@ -95,10 +95,10 @@ add = lambda n, d, h, i: s.irts_shift(n, "4-муис", d, "Орой", h, i)
 assert add("Ринчинсүрэн", "2026-12-18", 11.85, "a1") == "added" and add("Ринчинсүрэн", "2026-12-18", 11.85, "a1") == "exists"
 assert add("Ринчинсүрэн", "2026-12-18", 2.78, "a2") == "added"
 assert add("Ринчинсүрэн", "2026-12-16", 14.2, "a3") == "replaced" and add("Хэн ч биш", "2026-12-18", 1, "a4") == "no_staff"
-assert [r[4:] for r in s.data["Ирц 2026-12"] if r[:2] == ["2026-12-16", "Ринчинсүрэн"]] == [["14.2", "7000", "v3", "v3:a3"]]
+assert [r[4:] for r in s.data["Ирц 2026-12"] if r[:2] == ["2026-12-16", "Ринчинсүрэн"]] == [["15", "7000", "v3", "v3:a3"]]
 assert add("Ринчинсүрэн", "2026-12-16", 14.2, "a3") == "exists"
 g = sh.build_tootsoo(s.get_staff("4-муис"), [r for r in s.data["Ирц 2026-12"] if r[0] == "2026-12-18"], 12, 16, 31)
-assert [round(t["hours"], 2) for t in g["4-муис"][1] if t["name"] == "Ринчинсүрэн"] == [14.63]
+assert [round(t["hours"], 2) for t in g["4-муис"][1] if t["name"] == "Ринчинсүрэн"] == [15]
 from datetime import datetime as D
 import v3
 assert v3.slot(D(2026, 12, 17, 9, 7)) == ("2026-12-17", "Өдөр") and v3.slot(D(2026, 12, 17, 18, 43)) == ("2026-12-17", "Орой")

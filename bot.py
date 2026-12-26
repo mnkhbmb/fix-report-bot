@@ -9,6 +9,7 @@ bot.py — Засварын бүртгэлийн Discord Bot v3
 """
 
 import io
+import math
 
 import discord
 from discord import app_commands, ui
@@ -630,8 +631,9 @@ async def v3_irts(s: dict) -> str:
     if not name:
         return f"⚠ Ирцэд бичээгүй: `{s['admin']}` V3_STAFF_MAP-д алга"
     r = await db(client.sheets.irts_shift, name, s["branch"], s["date"], s["shift"], s["hours"], s["id"])
-    return {"added": f"📋 Ирц: {name} {_hm(s['hours'])}", "exists": f"📋 Ирц: {name} {_hm(s['hours'])}",
-            "replaced": f"📋 Ирц: {name} {_hm(s['hours'])} (гараар бичсэнийг бодит цагаар сольсон)",
+    t = f"{name} {_hm(s['hours'])} → {math.ceil(round(s['hours'], 4))}ц"
+    return {"added": f"📋 Ирц: {t}", "exists": f"📋 Ирц: {t}",
+            "replaced": f"📋 Ирц: {t} (гараар бичсэнийг бодит цагаар сольсон)",
             "no_staff": f"⚠ Ирцэд бичээгүй: `{name}` Ажилчид табын {s['branch']} салбарт алга"}[r]
 
 
