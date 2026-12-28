@@ -847,6 +847,13 @@ class SheetsClient:
             added.append(f"{p['name']} ({shift}, {_fmt(hours)}ц)")
         return {"added": added, "skipped": skipped}
 
+    def irts_done(self, date: str, shift: str) -> set:
+        """Тэр өдөр тэр ээлжид Ирц бүртгэгдсэн салбарууд."""
+        # ponytail: ажилтны салбараар (4-ps сувгаас бүртгэсэн 4-муисын үйлчлэгч → 4-муис)
+        tab = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, date[:7])
+        return {_safe(r, 2).lower() for r in self._get_rows(tab, IRTS_SHEET_ID)[1:]
+                if _safe(r, 0) == date and _safe(r, 3) == shift}
+
     def irts_shift(self, name: str, branch: str, date: str, shift: str, hours: float, shift_id: str) -> str:
         """v3-ийн хаагдсан ээлжийн БОДИТ цаг → "added" | "exists" (энэ ээлж бичигдсэн) | "replaced" (/irts-ийн тогтмол цагийг бодитоор сольсон) | "no_staff"."""
         p = next((p for p in self.get_staff(branch) if p["name"].lower() == name.lower()), None)

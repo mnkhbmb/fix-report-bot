@@ -811,10 +811,12 @@ IRTS_SHARED = {"4-ps": [("4-муис", "Үйлчлэгч")]}
 
 @tasks.loop(time=[dtime(11, 0, tzinfo=UB), dtime(21, 0, tzinfo=UB)])
 async def irts_remind():
-    """11:00, 21:00 — ажилтантай салбар бүрийн сувагт /irts сануулга."""
+    """11:00 (Өдөр), 21:00 (Орой) — тэр ээлжийн Ирцээ бүртгээгүй салбарын сувагт /irts сануулга."""
     await client.wait_until_ready()
     try:
-        branches = {p["branch"] for p in await db(client.sheets.get_staff)}
+        now = datetime.now(UB)
+        done = await db(client.sheets.irts_done, now.strftime("%Y-%m-%d"), "Өдөр" if now.hour < 16 else "Орой")
+        branches = {p["branch"] for p in await db(client.sheets.get_staff)} - done
     except Exception as e:
         return print("irts_remind error:", e)
     for ch in client.get_all_channels():
