@@ -308,6 +308,13 @@ def _num(v: str) -> float:
         return 0.0
 
 
+def round_hours(h: float) -> int:
+    """Бодит цаг → бүхэл: .6-аас дээш бол дээш (12.6 → 13), бусад нь доош (12.05 → 12)."""
+    return math.floor(round(h, 4) + 0.4)
+
+assert round_hours(12.05) == 12 and round_hours(12.6) == 13 and round_hours(12.59) == 12
+
+
 class SheetsClient:
     def __init__(self):
         creds = self._load_credentials()
@@ -850,7 +857,7 @@ class SheetsClient:
                 if (_safe(r, 0), _safe(r, 1), _safe(r, 2).lower(), _safe(r, 3)) == (date, p["name"], p["branch"], shift)}
         if note in mine.values():
             return "exists"
-        hours = math.ceil(round(hours, 4))   # ponytail: бодит цагийг дээш бүхэлдэнэ (8.1 → 9)
+        hours = round_hours(hours)
         manual = next((i for i, x in mine.items() if not x.startswith("v3:")), None)
         if manual:   # /irts-ээр тогтмол цагаар бичсэн → v3-ийн бодит цагаар солино (давхар тооцохгүй)
             for col, val in (("E", _fmt(hours)), ("G", "v3"), ("H", note)):

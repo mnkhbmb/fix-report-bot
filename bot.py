@@ -9,7 +9,6 @@ bot.py — Засварын бүртгэлийн Discord Bot v3
 """
 
 import io
-import math
 
 import discord
 from discord import app_commands, ui
@@ -17,7 +16,7 @@ import os
 import re
 import time
 from dotenv import load_dotenv
-from sheets import SheetsClient, db, AGU_CATS
+from sheets import SheetsClient, db, AGU_CATS, round_hours
 import vision
 import asyncio
 import calendar
@@ -631,7 +630,7 @@ async def v3_irts(s: dict) -> str:
     if not name:
         return f"⚠ Ирцэд бичээгүй: `{s['admin']}` V3_STAFF_MAP-д алга"
     r = await db(client.sheets.irts_shift, name, s["branch"], s["date"], s["shift"], s["hours"], s["id"])
-    t = f"{name} {_hm(s['hours'])} → {math.ceil(round(s['hours'], 4))}ц"
+    t = f"{name} {_hm(s['hours'])} → {round_hours(s['hours'])}ц"
     return {"added": f"📋 Ирц: {t}", "exists": f"📋 Ирц: {t}",
             "replaced": f"📋 Ирц: {t} (гараар бичсэнийг бодит цагаар сольсон)",
             "no_staff": f"⚠ Ирцэд бичээгүй: `{name}` Ажилчид табын {s['branch']} салбарт алга"}[r]
