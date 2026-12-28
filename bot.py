@@ -99,6 +99,7 @@ class RepairBot(discord.Client):
         await start_web(self.sheets, bot=self)
         daily_report.start()
         tootsoo_auto.start()
+        irts_remind.start()
         if v3.enabled() and TULGALT_CHANNEL_ID:
             v3_shift_watch.start()
 
@@ -806,6 +807,22 @@ class IrtsView(ui.View):
 
 # Нэг байранд байдаг салбарууд: суваг → [(нөгөө салбар, үүрэг)]
 IRTS_SHARED = {"4-ps": [("4-муис", "Үйлчлэгч")]}
+
+
+@tasks.loop(time=[dtime(11, 0, tzinfo=UB), dtime(21, 0, tzinfo=UB)])
+async def irts_remind():
+    """11:00, 21:00 — ажилтантай салбар бүрийн сувагт /irts сануулга."""
+    await client.wait_until_ready()
+    try:
+        branches = {p["branch"] for p in await db(client.sheets.get_staff)}
+    except Exception as e:
+        return print("irts_remind error:", e)
+    for ch in client.get_all_channels():
+        if isinstance(ch, discord.TextChannel) and ch.name.lower() in branches:
+            try:
+                await ch.send("⏰ Ирцээ бүртгүүлээрэй — `/irts`")
+            except discord.HTTPException as e:
+                print("irts_remind send error:", ch.name, e)
 
 
 @client.tree.command(name="irts", description="Ирц: өнөөдөр ажилласан хүмүүсийг нэрээр нь бүртгэх")
