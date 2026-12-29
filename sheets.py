@@ -1234,6 +1234,21 @@ class SheetsClient:
                                       body={"valueInputOption": "RAW", "data": data}).execute()
         return True
 
+    def set_haalt_reports(self, branch: str, items: list) -> list:
+        """Олон ээлжийн системийн дүнг нэг уншилт + нэг бичилтээр. items=[(shift, date_str, admin, direct)].
+        Буцаах: haalt мөр олдоогүй (shift, date_str)-ууд."""
+        tab = f"{TOO_PREFIX}{branch}"
+        rows, data, missing = self._get_rows(tab, REPORT_SHEET_ID), [], []
+        for shift, ds, admin, d in items:
+            n = self._find_haalt_row(rows, shift, ds)
+            if not n:
+                missing.append((shift, ds)); continue
+            data.append({"range": f"'{tab}'!K{n}:R{n}", "values": [[admin, "", ""] + [d.get(k, "") for k, _ in _DIRECT]]})
+        if data:
+            self.svc.values().batchUpdate(spreadsheetId=REPORT_SHEET_ID,
+                                          body={"valueInputOption": "RAW", "data": data}).execute()
+        return missing
+
     @staticmethod
     def _find_haalt_row(rows: list, shift: str, date_str: str):
         """Тухайн ээлжийн блок доторх өдрийн мөрийн дугаарыг олно (1-based)."""

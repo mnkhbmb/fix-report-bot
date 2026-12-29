@@ -158,3 +158,6 @@ txt = B.grants_text("9-суис", "2026-12-26", "Орой", [{"admin": "huslen",
     {"at": t0, "pc": "PC-139", "min": 30, "amount": 4000, "kind": "extend", "flag": "dup"}]}])
 assert "шууд зогсоосон, тооцоогүй" in txt and "QR-аар бас төлсөн, шалгах" in txt and "НИЙТ: 1 удаа · 0ц 30м · 4,000₮" in txt
 print("ok v3 flags")
+assert v3.haalt_key("2026-12-26", "Орой") == ("Орой", "2026.12.27") and v3.haalt_key("2026-12-31", "Орой") == ("Орой", "2027.1.1")
+assert v3.haalt_key("2026-12-26", "Өдөр") == ("Өглөө", "2026.12.26")
+print("ok haalt_key")

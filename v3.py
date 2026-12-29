@@ -174,3 +174,19 @@ def grants(branch: str, date: str, shift: str) -> list[dict] | None:
                               "min": int(l["durationMinutes"]), "amount": int(l.get("calculatedAmount") or 0),
                               "kind": l["kind"], "flag": l["flag"]} for l in logs]})
     return out
+
+
+def ended_since(branch: str, since: datetime) -> list[dict]:
+    """since (UB) өдрөөс хойш хаагдсан бүх ээлжийн summarize. Тохиргоогүй → []."""
+    bid = BRANCH_MAP.get((branch or "").lower())
+    if not enabled() or not bid:
+        return []
+    db = _db()
+    q = {"branch": ObjectId(bid), "status": "ended", "startedAt": {"$gte": since - timedelta(hours=8)}}
+    return [summarize(db, s, branch.lower()) for s in db.shifts.find(q).sort("startedAt", 1)]
+
+
+def haalt_key(date: str, shift: str) -> tuple[str, str]:
+    """v3 ээлж (эхэлсэн өдөр, Өдөр|Орой) → haalt мөр (Өглөө|Орой, 'Y.M.D'): шөнийн haalt маргааш өглөө бичигддэг."""
+    d = datetime.strptime(date, "%Y-%m-%d") + timedelta(days=shift == "Орой")
+    return ("Өглөө" if shift == "Өдөр" else "Орой"), f"{d.year}.{d.month}.{d.day}"

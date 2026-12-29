@@ -762,6 +762,32 @@ async def zadargaa_cmd(interaction: discord.Interaction, salbar: str, ognoo: str
     await interaction.followup.send("Задаргаа:", file=discord.File(io.BytesIO(text.encode("utf-8")), f"zadargaa-{salbar}-{ognoo}.txt"))
 
 
+@client.tree.command(name="tulgalt_nohoh", description="v3: ehleh өдрөөс хойшх бүх haalt-ын системийн дүнг дахин бодож бичих (удирдлагын суваг)")
+@app_commands.describe(ehleh="Эхлэх өдөр, жш 2026-12-01")
+async def tulgalt_nohoh_cmd(interaction: discord.Interaction, ehleh: str):
+    if not TULGALT_CHANNEL_ID or interaction.channel_id != TULGALT_CHANNEL_ID:
+        return await interaction.response.send_message("❌ Зөвхөн удирдлагын сувагт.", ephemeral=True)
+    await interaction.response.defer()
+    lines = []
+    for br in v3.BRANCH_MAP:
+        try:
+            shifts = await asyncio.to_thread(v3.ended_since, br, datetime.strptime(ehleh.strip(), "%Y-%m-%d"))
+            acc = {}   # нэг haalt мөрөнд хэд хэдэн v3 ээлж (хуваагдсан) → нийлүүлнэ
+            for x in shifts:
+                a = acc.setdefault(v3.haalt_key(x["date"], x["shift"]), [0, {}])
+                a[0] += x["till"]
+                for k, v in x["direct"].items():
+                    a[1][k] = a[1].get(k, 0) + v
+            missing = await db(client.sheets.set_haalt_reports, br, [(sh, ds, t, d) for (sh, ds), (t, d) in acc.items()])
+            for mo in sorted({f"{ds.split('.')[0]}-{int(ds.split('.')[1]):02d}" for _, ds in acc}):
+                await db(client.sheets.haalt_month, br, mo)
+            lines.append(f"**{br}** — {len(acc) - len(missing)} haalt шинэчилсэн"
+                         + (f" · haalt-гүй {len(missing)}: " + ", ".join(f"{ds} {sh}" for sh, ds in missing) if missing else ""))
+        except Exception as e:
+            lines.append(f"**{br}** — ⚠ `{e!r}`"[:400])
+    await interaction.followup.send("🔁 Тулгалт нөхлөө\n" + "\n".join(lines)[:1900])
+
+
 @client.tree.command(name="haalt", description="Ээлжийн хаалт / тооцоо бүртгэх (form гарч ирнэ)")
 @app_commands.describe(eelj="Ээлж сонгоно уу", ajiltan="Ажилтны нэр")
 @app_commands.choices(eelj=[
