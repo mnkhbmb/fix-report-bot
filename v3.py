@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from bson import ObjectId
 from pymongo import MongoClient
+from pymongo.errors import OperationFailure
 
 MAX_HOURS = 17        # шөнийн ээлж 14–16ц гардаг; үүнээс урт бол ээлжээ хаагаагүй гэж үзнэ
 LOOKBACK_HOURS = 24   # bot унтарсан байсан ч энэ хугацааны ээлжийг нөхөж мэдээлнэ
@@ -162,11 +163,14 @@ def grants(branch: str, date: str, shift: str) -> list[dict] | None:
             continue
         end = s.get("endedAt") or _utcnow()
         logs = grant_logs(db, b, s["startedAt"], end)
-        pcs = {p["_id"]: p.get("name", "?") for p in db.pcs.find({"_id": {"$in": [l["pc"] for l in logs]}}, {"name": 1})}
+        try:
+            pcs = {p["_id"]: p.get("name", "?") for p in db.pcs.find({"_id": {"$in": [l["pc"] for l in logs]}}, {"name": 1})}
+        except OperationFailure:   # ponytail: унших эрхтэй хэрэглэгчид pcs эрх алга → id-ийн сүүлийн 4 тэмдэгт
+            pcs = {}
         admin = db.admins.find_one({"_id": s["admin"]}, {"username": 1}) or {}
         out.append({"admin": admin.get("username", "?"), "start": s["startedAt"] + timedelta(hours=8),
                     "end": end + timedelta(hours=8),
-                    "logs": [{"at": l["createdAt"] + timedelta(hours=8), "pc": pcs.get(l["pc"], "?"),
+                    "logs": [{"at": l["createdAt"] + timedelta(hours=8), "pc": pcs.get(l["pc"]) or f"…{str(l['pc'])[-4:]}",
                               "min": int(l["durationMinutes"]), "amount": int(l.get("calculatedAmount") or 0),
                               "kind": l["kind"], "flag": l["flag"]} for l in logs]})
     return out
