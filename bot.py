@@ -728,6 +728,38 @@ async def tulgalt_cmd(interaction: discord.Interaction, salbar: str,
     await interaction.followup.send(embed=tulgalt_embed(salbar, eelj.value, h, r, tsag, f"Гараар шалгасан: {interaction.user}"))
 
 
+def grants_text(branch: str, date: str, shift: str, shifts: list) -> str:
+    out = []
+    for g in shifts:
+        tot = sum(l["amount"] for l in g["logs"])
+        out.append(f"{branch} · {date} {shift} · {g['admin']} · {g['start']:%m/%d %H:%M} → {g['end']:%m/%d %H:%M}")
+        out += [f"  {l['at']:%m/%d %H:%M}  {l['pc']:<8} {_hm(l['min'] / 60):>8}  {l['amount']:>8,}₮"
+                + ("  (сунгасан)" if l["kind"] == "extend" else "") for l in g["logs"]]
+        out.append(f"  НИЙТ: {len(g['logs'])} удаа · {_hm(sum(l['min'] for l in g['logs']) / 60)} · {tot:,}₮\n")
+    return "\n".join(out)
+
+
+@client.tree.command(name="zadargaa", description="v3: ээлжийн 'админ өгсөн цаг'-ийн задаргаа (удирдлагын суваг)")
+@app_commands.describe(salbar="v3 салбар (жш 9-суис)", ognoo="Ээлж ЭХЭЛСЭН өдөр, жш 2026-12-26",
+                       eelj="Ээлж")
+@app_commands.choices(eelj=[app_commands.Choice(name="🌅 Өдөр", value="Өдөр"),
+                            app_commands.Choice(name="🌙 Орой", value="Орой")])
+async def zadargaa_cmd(interaction: discord.Interaction, salbar: str, ognoo: str, eelj: app_commands.Choice[str]):
+    if not TULGALT_CHANNEL_ID or interaction.channel_id != TULGALT_CHANNEL_ID:
+        return await interaction.response.send_message("❌ Зөвхөн удирдлагын сувагт.", ephemeral=True)
+    await interaction.response.defer()
+    try:
+        shifts = await asyncio.to_thread(v3.grants, salbar.strip(), ognoo.strip(), eelj.value)
+    except Exception as e:
+        return await interaction.followup.send(f"⚠ Уншиж чадсангүй: `{e!r}`"[:1900])
+    if not shifts:
+        return await interaction.followup.send(f"⚠ `{salbar}` {ognoo} {eelj.value} — v3 ээлж олдсонгүй (эсвэл v3-тай холбоогүй салбар)")
+    text = grants_text(salbar, ognoo, eelj.value, shifts)
+    if len(text) < 1900:
+        return await interaction.followup.send(f"```\n{text}\n```")
+    await interaction.followup.send("Задаргаа:", file=discord.File(io.BytesIO(text.encode("utf-8")), f"zadargaa-{salbar}-{ognoo}.txt"))
+
+
 @client.tree.command(name="haalt", description="Ээлжийн хаалт / тооцоо бүртгэх (form гарч ирнэ)")
 @app_commands.describe(eelj="Ээлж сонгоно уу", ajiltan="Ажилтны нэр")
 @app_commands.choices(eelj=[

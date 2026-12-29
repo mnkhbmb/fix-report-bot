@@ -115,3 +115,29 @@ def shift_for_haalt(branch: str, hours: int):
     except Exception as e:
         print("v3.shift_for_haalt error:", e)
         return None
+
+
+def grants(branch: str, date: str, shift: str) -> list[dict] | None:
+    """Ээлж эхэлсэн өдөр ('YYYY-MM-DD') + Өдөр|Орой → тэр ээлж(үүд)-ийн "админ өгсөн цаг" нэг бүрчлэн.
+    [{"admin", "start", "end", "logs": [{"at", "pc", "min", "amount", "kind"}]}]; тохиргоогүй → None."""
+    bid = BRANCH_MAP.get((branch or "").lower())
+    if not enabled() or not bid:
+        return None
+    db, b = _db(), ObjectId(bid)
+    d0 = datetime.strptime(date, "%Y-%m-%d") - timedelta(hours=1)   # UB 07:00 = UTC өмнөх өдрийн 23:00
+    out = []
+    for s in db.shifts.find({"branch": b, "startedAt": {"$gte": d0, "$lt": d0 + timedelta(days=1)}}).sort("startedAt", 1):
+        if slot(s["startedAt"] + timedelta(hours=8)) != (date, shift):
+            continue
+        end = s.get("endedAt") or _utcnow()
+        logs = list(db.adminsessionlogs.find(
+            {"branch": b, "status": "applied", "kind": {"$in": ["create", "extend"]},
+             "createdAt": {"$gte": s["startedAt"], "$lt": end}}).sort("createdAt", 1))
+        pcs = {p["_id"]: p.get("name", "?") for p in db.pcs.find({"_id": {"$in": [l["pc"] for l in logs]}}, {"name": 1})}
+        admin = db.admins.find_one({"_id": s["admin"]}, {"username": 1}) or {}
+        out.append({"admin": admin.get("username", "?"), "start": s["startedAt"] + timedelta(hours=8),
+                    "end": end + timedelta(hours=8),
+                    "logs": [{"at": l["createdAt"] + timedelta(hours=8), "pc": pcs.get(l["pc"], "?"),
+                              "min": int(l["durationMinutes"]), "amount": int(l.get("calculatedAmount") or 0),
+                              "kind": l["kind"]} for l in logs]})
+    return out
