@@ -57,6 +57,37 @@ def _sum(col, match: dict, field: str) -> int:
     return int(r[0]["s"] or 0) if r else 0
 
 
+STOP_MIN = 5       # админ нээгээд ≤5 минутад зогсоосон = андуурч нээсэн → "админ өгсөн цаг"-т тооцохгүй
+DUP_SEC = 60       # админы сунгалт ба ижил минутын төлөгдсөн QR/POS сунгалт ≤60с зөрүүтэй → давхар байж магадгүй
+
+
+def flag_logs(logs: list, stopped: set, ext: list) -> list:
+    """log бүрт "flag": "stopped" (дүнд орохгүй) | "dup" (зөвхөн анхааруулга) | None.
+    stopped — admin_stopped, ≤STOP_MIN минут session-ийн _id; ext — төлөгдсөн extension order-ууд."""
+    def near(o, l):
+        return any(o.get(k) and abs((o[k] - l["createdAt"]).total_seconds()) <= DUP_SEC for k in ("createdAt", "updatedAt"))
+    for l in logs:
+        sid = l.get("session")
+        l["flag"] = ("stopped" if sid in stopped else
+                     "dup" if l["kind"] == "extend" and any(o.get("sessionId") == sid and o.get("durationMinutes") == l["durationMinutes"]
+                                                            and near(o, l) for o in ext) else None)
+    return logs
+
+
+def grant_logs(db, branch_oid, start, end) -> list:
+    """[start, end) хооронд админ өгсөн цаг (create/extend, applied), flag-тай. Зөвхөн уншина."""
+    logs = list(db.adminsessionlogs.find({"branch": branch_oid, "status": "applied", "kind": {"$in": ["create", "extend"]},
+                                          "createdAt": {"$gte": start, "$lt": end}}).sort("createdAt", 1))
+    ids = list({l["session"] for l in logs if l.get("session")})
+    if not ids:
+        return flag_logs(logs, set(), [])
+    stopped = {x["_id"] for x in db.sessions.find(
+        {"_id": {"$in": ids}, "endReason": "admin_stopped", "durationMinutes": {"$lte": STOP_MIN}}, {"_id": 1})}
+    ext = list(db.orders.find({"sessionId": {"$in": ids}, "type": "extension", "status": "paid"},
+                              {"sessionId": 1, "durationMinutes": 1, "createdAt": 1, "updatedAt": 1}))
+    return flag_logs(logs, stopped, ext)
+
+
 def summarize(db, s: dict, branch: str) -> dict:
     end = s.get("endedAt") or _utcnow()
     base = {"branch": s["branch"], "createdAt": {"$gte": s["startedAt"], "$lt": end}}
@@ -80,8 +111,8 @@ def summarize(db, s: dict, branch: str) -> dict:
         "buffet_qpay": _sum(db.buffetorders, {**base, "status": "paid", "paymentMethod": "qpay"}, "totalAmount"),
         "member": _sum(db.sessions, {**base, "sessionType": "member"}, "totalAmount"),
         # v3-д "үнэгүй" гэж бүртгэгддэг ч бодит байдлаар админ бэлэн/картаар мөнгөө аваад өгсөн цаг
-        "manual": _sum(db.adminsessionlogs, {**base, "status": "applied", "kind": {"$in": ["create", "extend"]}},
-                       "calculatedAmount"),
+        "manual": sum(int(l.get("calculatedAmount") or 0) for l in grant_logs(db, s["branch"], s["startedAt"], end)
+                      if l["flag"] != "stopped"),
     }
     r["money"] = r["qr"] + r["pos"] + r["top_qr"] + r["top_pos"] + r["buffet"] + r["manual"]   # member нь цэнэглэлтээр аль хэдийн орсон
     # Админы гараар дамжсан мөнгө (админ өгсөн цаг + буфет бэлэн): haalt-ын бэлэн + карт + qpay + зардалтай тулгана.
@@ -130,14 +161,12 @@ def grants(branch: str, date: str, shift: str) -> list[dict] | None:
         if slot(s["startedAt"] + timedelta(hours=8)) != (date, shift):
             continue
         end = s.get("endedAt") or _utcnow()
-        logs = list(db.adminsessionlogs.find(
-            {"branch": b, "status": "applied", "kind": {"$in": ["create", "extend"]},
-             "createdAt": {"$gte": s["startedAt"], "$lt": end}}).sort("createdAt", 1))
+        logs = grant_logs(db, b, s["startedAt"], end)
         pcs = {p["_id"]: p.get("name", "?") for p in db.pcs.find({"_id": {"$in": [l["pc"] for l in logs]}}, {"name": 1})}
         admin = db.admins.find_one({"_id": s["admin"]}, {"username": 1}) or {}
         out.append({"admin": admin.get("username", "?"), "start": s["startedAt"] + timedelta(hours=8),
                     "end": end + timedelta(hours=8),
                     "logs": [{"at": l["createdAt"] + timedelta(hours=8), "pc": pcs.get(l["pc"], "?"),
                               "min": int(l["durationMinutes"]), "amount": int(l.get("calculatedAmount") or 0),
-                              "kind": l["kind"]} for l in logs]})
+                              "kind": l["kind"], "flag": l["flag"]} for l in logs]})
     return out

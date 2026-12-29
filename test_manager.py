@@ -137,3 +137,24 @@ s.irts_add("4-муис", [(st["Ринчинсүрэн"], "Орой"), (st["Дө�
 assert s.data["Ирц 2026-12"][-1][:4] == ["2026-12-31", "Ринчинсүрэн", "4-муис", "Орой"]
 assert s.data["Ирц 2027-01"][-1][:4] == ["2027-01-01", "Дөлгөөн", "4-муис", "Өдөр"]
 print("ok")
+# v3 админ өгсөн цаг: шууд зогсоосон → тооцохгүй; ижил минутын төлөгдсөн сунгалт ≤60с → зөвхөн анхааруулга
+from datetime import datetime as DT, timedelta as TD
+t0 = DT(2026, 12, 26, 14)
+lg = lambda sid, kind, mins, amt, sec=0: {"session": sid, "kind": kind, "durationMinutes": mins, "calculatedAmount": amt,
+                                          "createdAt": t0 + TD(seconds=sec)}
+L = v3.flag_logs([lg("A", "create", 60, 6000), lg("B", "extend", 30, 3000), lg("C", "extend", 30, 3000), lg("D", "create", 60, 5000)],
+                 {"A"}, [{"sessionId": "B", "durationMinutes": 30, "updatedAt": t0 + TD(seconds=45)},
+                         {"sessionId": "C", "durationMinutes": 30, "updatedAt": t0 + TD(seconds=90)}])
+assert [l["flag"] for l in L] == ["stopped", "dup", None, None]
+assert sum(l["calculatedAmount"] for l in L if l["flag"] != "stopped") == 11000   # dup хасагдахгүй
+assert [l["flag"] for l in v3.flag_logs([lg("X", "create", 60, 6000)], set(), [])] == [None]   # зогсоосонгүй → өөрчлөлтгүй
+import discord
+_orig, sh.SheetsClient = sh.SheetsClient, type("S", (), {"__init__": lambda s, *a, **k: None})
+discord.Client.run = lambda *a, **k: None
+import bot as B
+sh.SheetsClient = _orig
+txt = B.grants_text("9-суис", "2026-12-26", "Орой", [{"admin": "huslen", "start": t0, "end": t0 + TD(hours=14), "logs": [
+    {"at": t0, "pc": "PC-1", "min": 60, "amount": 6000, "kind": "create", "flag": "stopped"},
+    {"at": t0, "pc": "PC-139", "min": 30, "amount": 4000, "kind": "extend", "flag": "dup"}]}])
+assert "шууд зогсоосон, тооцоогүй" in txt and "QR-аар бас төлсөн, шалгах" in txt and "НИЙТ: 1 удаа · 0ц 30м · 4,000₮" in txt
+print("ok v3 flags")

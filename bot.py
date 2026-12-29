@@ -731,11 +731,13 @@ async def tulgalt_cmd(interaction: discord.Interaction, salbar: str,
 def grants_text(branch: str, date: str, shift: str, shifts: list) -> str:
     out = []
     for g in shifts:
-        tot = sum(l["amount"] for l in g["logs"])
+        ok = [l for l in g["logs"] if l.get("flag") != "stopped"]   # шууд зогсоосныг харуулна, дүнд оруулахгүй
         out.append(f"{branch} · {date} {shift} · {g['admin']} · {g['start']:%m/%d %H:%M} → {g['end']:%m/%d %H:%M}")
         out += [f"  {l['at']:%m/%d %H:%M}  {l['pc']:<8} {_hm(l['min'] / 60):>8}  {l['amount']:>8,}₮"
-                + ("  (сунгасан)" if l["kind"] == "extend" else "") for l in g["logs"]]
-        out.append(f"  НИЙТ: {len(g['logs'])} удаа · {_hm(sum(l['min'] for l in g['logs']) / 60)} · {tot:,}₮\n")
+                + ("  (сунгасан)" if l["kind"] == "extend" else "")
+                + {"stopped": "  (шууд зогсоосон, тооцоогүй)", "dup": "  (QR-аар бас төлсөн, шалгах)"}.get(l.get("flag"), "")
+                for l in g["logs"]]
+        out.append(f"  НИЙТ: {len(ok)} удаа · {_hm(sum(l['min'] for l in ok) / 60)} · {sum(l['amount'] for l in ok):,}₮\n")
     return "\n".join(out)
 
 
