@@ -96,6 +96,11 @@ def summarize(db, s: dict, branch: str) -> dict:
     refs = {r for g in guest for r in g.get("paymentRef") or []
             if isinstance(r, str) and not r.startswith("ADMIN")}
     pos = _sum(db.orders, {"orderId": {"$in": list(refs)}, "paymentMethod": "pos", "status": "paid"}, "amount") if refs else 0
+    # 4+1-ийг админд бэлнээр төлсөн нь (дансанд биш, админы гараар орсон)
+    cash = _sum(db.orders, {"orderId": {"$in": list(refs)}, "paymentMethod": "cash", "status": "paid"}, "amount") if refs else 0
+    # 4+1: төлсөн 4 PC + 0₮-ийн бонус PC; дүн нь авсан мөнгөтэйгөө яг тэнцүү
+    g41 = list(db.orders.find({"orderId": {"$in": list(refs)}, "groupOrderId": {"$ne": None}, "status": "paid"},
+                              {"amount": 1, "groupOrderId": 1})) if refs else []
     # Цэнэглэлтэд paidAt байхгүй → updatedAt (v3-ийн тайлантай адил)
     top = {"type": "topup_member", "status": "paid", "branch": s["branch"], "updatedAt": base["createdAt"]}
     admin = db.admins.find_one({"_id": s["admin"]}, {"username": 1}) or {}
@@ -105,7 +110,7 @@ def summarize(db, s: dict, branch: str) -> dict:
         "id": str(s["_id"]), "branch": branch, "admin": admin.get("username", "?"), "active": not s.get("endedAt"),
         "start": start_ub, "end": end_ub, "date": date, "shift": shift,
         "hours": (end - s["startedAt"]).total_seconds() / 3600,
-        "qr": sum(int(g.get("totalAmount") or 0) for g in guest) - pos, "pos": pos,
+        "qr": sum(int(g.get("totalAmount") or 0) for g in guest) - pos - cash, "pos": pos,
         "top_qr": _sum(db.orders, {**top, "paymentMethod": {"$ne": "pos"}}, "amount"),
         "top_pos": _sum(db.orders, {**top, "paymentMethod": "pos"}, "amount"),
         "buffet": _sum(db.buffetorders, {**base, "status": "paid"}, "totalAmount"),
@@ -114,11 +119,12 @@ def summarize(db, s: dict, branch: str) -> dict:
         # v3-д "үнэгүй" гэж бүртгэгддэг ч бодит байдлаар админ бэлэн/картаар мөнгөө аваад өгсөн цаг
         "manual": sum(int(l.get("calculatedAmount") or 0) for l in grant_logs(db, s["branch"], s["startedAt"], end)
                       if l["flag"] != "stopped"),
+        "cash": cash, "g41": len({o["groupOrderId"] for o in g41}), "g41_sum": sum(int(o["amount"]) for o in g41),
     }
-    r["money"] = r["qr"] + r["pos"] + r["top_qr"] + r["top_pos"] + r["buffet"] + r["manual"]   # member нь цэнэглэлтээр аль хэдийн орсон
-    # Админы гараар дамжсан мөнгө (админ өгсөн цаг + буфет бэлэн): haalt-ын бэлэн + карт + qpay + зардалтай тулгана.
+    r["money"] = r["qr"] + r["pos"] + r["top_qr"] + r["top_pos"] + r["buffet"] + r["manual"] + r["cash"]   # member нь цэнэглэлтээр аль хэдийн орсон
+    # Админы гараар дамжсан мөнгө (админ өгсөн цаг + 4+1 бэлэн + буфет бэлэн): haalt-ын бэлэн + карт + qpay + зардалтай тулгана.
     # Kiosk QR, POS, цэнэглэлт нь админгүй — шууд дансанд (/haalt-ын картад ордоггүй нь 12/25-нд батлагдсан)
-    r["till"] = r["manual"] + r["buffet"] - r["buffet_qpay"]
+    r["till"] = r["manual"] + r["cash"] + r["buffet"] - r["buffet_qpay"]
     r["direct"] = {"qr": r["qr"] + r["buffet_qpay"], "pos": r["pos"], "tqr": r["top_qr"], "tpos": r["top_pos"],
                    "member": r["member"]}
     return r

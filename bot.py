@@ -613,6 +613,8 @@ def v3_shift_embed(s: dict, irts: str) -> discord.Embed:
              f"QR `{s['qr']:,}` · POS `{s['pos']:,}`",
              f"Цэнэглэлт: QR `{s['top_qr']:,}` · POS `{s['top_pos']:,}`"]
     lines.append(f"Бэлэн/карт (админ өгсөн цаг) `{s['manual']:,}`")
+    if s["g41"]:
+        lines.append(f"4+1 багц: {s['g41']} удаа · `{s['g41_sum']:,}` авсан (бэлнээр `{s['cash']:,}`) · бонус PC {s['g41']} (үнэгүй)")
     if s["buffet"]:
         lines.append(f"Буфет `{s['buffet']:,}`")
     lines += [f"**💰 Нийт орсон — `{s['money']:,}₮`**",
