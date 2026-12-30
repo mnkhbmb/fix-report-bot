@@ -59,6 +59,7 @@ def _sum(col, match: dict, field: str) -> int:
 
 
 STOP_MIN = 5       # админ нээгээд ≤5 минутад зогсоосон = андуурч нээсэн → "админ өгсөн цаг"-т тооцохгүй
+MOVE_SEC = 10      # зогссоноос хойш ≤10с-д "transfer" бичигдсэн = цагийг өөр PC рүү зөөсөн, андуурсан биш (v3 reportController-той адил)
 DUP_SEC = 60       # админы сунгалт ба ижил минутын төлөгдсөн QR/POS сунгалт ≤60с зөрүүтэй → давхар байж магадгүй
 
 
@@ -82,8 +83,12 @@ def grant_logs(db, branch_oid, start, end) -> list:
     ids = list({l["session"] for l in logs if l.get("session")})
     if not ids:
         return flag_logs(logs, set(), [])
-    stopped = {x["_id"] for x in db.sessions.find(
-        {"_id": {"$in": ids}, "endReason": "admin_stopped", "durationMinutes": {"$lte": STOP_MIN}}, {"_id": 1})}
+    short = list(db.sessions.find({"_id": {"$in": ids}, "endReason": "admin_stopped", "durationMinutes": {"$lte": STOP_MIN},
+                                   "paymentRef": {"$ne": "ADMIN_TRANSFER"}}, {"endsAt": 1}))
+    moves = [m["createdAt"] for m in db.adminsessionlogs.find(
+        {"branch": branch_oid, "status": "applied", "kind": "transfer", "createdAt": {"$gte": min(x["endsAt"] for x in short)}},
+        {"createdAt": 1})] if short else []
+    stopped = {x["_id"] for x in short if not any(0 <= (m - x["endsAt"]).total_seconds() <= MOVE_SEC for m in moves)}
     ext = list(db.orders.find({"sessionId": {"$in": ids}, "type": "extension", "status": "paid"},
                               {"sessionId": 1, "durationMinutes": 1, "createdAt": 1, "updatedAt": 1}))
     return flag_logs(logs, stopped, ext)
