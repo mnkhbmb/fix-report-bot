@@ -820,14 +820,31 @@ async def to_mgmt(content: str):
         await ch.send(content)
 
 
+ROLES = {"Админ": "👤", "Тогооч": "🍳", "Үйлчлэгч": "🧹", "Заал": "🎮"}   # Ирцэд харагдах дараалал
+
+
+def _role_rank(role: str) -> int:
+    return list(ROLES).index(role) if role in ROLES else len(ROLES)
+
+
+def irts_text(added: list) -> str:
+    """[(үүрэг, мөр)] → үүргээр бүлэглэж, бүлэг хооронд зураас."""
+    groups = {}
+    for role, line in sorted(added, key=lambda x: _role_rank(x[0])):
+        groups.setdefault(role, []).append(f"✅ {line}")
+    return "\n━━━━━━━━━━━━━━━\n".join(f"{ROLES.get(role, '▫')} **{role or 'Бусад'}**\n" + "\n".join(lines)
+                                       for role, lines in groups.items())
+
+
 class IrtsView(ui.View):
     """Админ өнөөдөр ажилласан хүмүүсээ сонгоно; өдөр+орой хоёулаа гардаг хүнд ээлжийг асууна."""
     def __init__(self, branch: str, staff: list):
         super().__init__(timeout=900)
+        staff = sorted(staff, key=lambda p: _role_rank(p["role"]))   # сонгох жагсаалт ч үүргээрээ
         self.branch, self.staff, self.picked, self.shift = branch, staff, [], "Өдөр"
         sel = ui.Select(placeholder="Өнөөдөр ажилласан хүмүүс", min_values=1, max_values=len(staff),
                         options=[discord.SelectOption(
-                            label=p["name"][:100],
+                            label=p["name"][:100], emoji=ROLES.get(p["role"]),
                             description=f"{p['role']} · " + " / ".join(
                                 f"{k} {v:g}ц" for k, v in (("Өдөр", p["day"]), ("Орой", p["night"])) if v),
                             value=str(i)) for i, p in enumerate(staff)])
@@ -861,7 +878,7 @@ class IrtsView(ui.View):
         r = await db(client.sheets.irts_add, self.branch, picks, interaction.user.display_name)
         msg = f"📋 **Ирц — {self.branch}** · {interaction.user.display_name}"
         if r["added"]:
-            msg += "\n" + "\n".join(f"✅ {x}" for x in r["added"])
+            msg += "\n" + irts_text(r["added"])
         if r["skipped"]:
             msg += "\nℹ Өнөөдөр аль хэдийн бүртгэгдсэн:\n" + "\n".join(f"• {x}" for x in r["skipped"])
         await interaction.followup.send(msg)

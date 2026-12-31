@@ -64,6 +64,9 @@
   .entry time { color: var(--muted); font-size: 12px; margin-right: 6px; }
   .entry.fin { box-shadow: inset 3px 0 0 var(--ok); }
   .entry.fin .ok { color: var(--ok); font-weight: 700; margin-right: 4px; }
+  .entry.can { box-shadow: inset 3px 0 0 var(--danger); }
+  .no { color: var(--danger); font-size: 13px; font-weight: 600; margin-right: 4px; }
+  .task.done.can .check { border-color: var(--danger); background: none; font-size: 13px; }
   .fold { cursor: pointer; }
   .subl { margin: 4px 0 0 10px; padding-left: 10px; border-left: 1px solid var(--line); font-size: 15px; }
   .subl > div { padding: 2px 0; }
@@ -245,7 +248,7 @@
       <select id="taskFilter" onchange="loadTasks()" style="margin-bottom:6px"><option value="">Бүх ажил</option></select>
       <input id="duePick" type="date" tabindex="-1" aria-hidden="true" style="position:fixed;opacity:0;width:1px;height:1px;pointer-events:none">
       <div id="taskList"><p class="muted">Ачаалж байна...</p></div>
-      <details id="doneWrap"><summary>Дууссан ажлууд</summary><div id="doneList"></div></details>
+      <details id="doneWrap"><summary>Дууссан, болисон ажлууд</summary><div id="doneList"></div></details>
     </div>
   </section>
 
@@ -515,7 +518,7 @@ async function loadLog() {
     rows.forEach(r => (days[r.date] ||= []).push(r));
     const keys = Object.keys(days).sort().reverse();
     rows.forEach(e => LOG[e.row] = e);
-    const mark = e => isFin(e) ? '<span class="ok">✓</span>' : '';
+    const mark = e => isCan(e) ? '<span class="no">🚫 Болисон</span>' : isFin(e) ? '<span class="ok">✓</span>' : '';
     const short = s => s.length > 40 ? s.slice(0, 40) + '…' : s;
     // ⋯ цэс: tag + нэгтгэх (нэг өдрийн өөр бичлэгийн доор оруулах / салгах)
     const menu = (e, tops) => `<select class="mv" aria-label="Цэс" onchange="logAct(${e.row}, this.value)">
@@ -532,13 +535,14 @@ async function loadLog() {
         const kids = n.kids.length ? `<div class="subl">${n.kids.map(k =>
           `<div class="kid"><div style="flex:1">${by(k.e)}${mark(k.e)}${esc(k.label)}</div>${menu(k.e, tops)}</div>`).join('')}</div>` : '';
         const head = n.e ? by(n.e) + mark(n.e) + esc(body(n.e)) : `<b>${esc(n.key)}</b>`;
-        return `<div class="entry${n.e ? (isFin(n.e) ? ' fin' : '') : ' fin'}" style="display:flex;gap:8px;align-items:center;white-space:normal">
+        return `<div class="entry${n.e ? (isCan(n.e) ? ' can' : isFin(n.e) ? ' fin' : '') : ' fin'}" style="display:flex;gap:8px;align-items:center;white-space:normal">
           <div style="flex:1;white-space:pre-wrap"><time>${esc(n.e ? n.e.time : '')}</time>${n.e && n.e.tag ? `<span class="tag">${esc(n.e.tag)}</span>` : ''}${head}${kids}</div>${n.e ? menu(n.e, tops) : ''}</div>`;
       }).join('') + '</div>';
     }).join('') : '<p class="muted">Бичлэг алга.</p>';
   } catch (e) { $('#logList').innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
 }
-const isFin = e => e.text.startsWith('Дууссан: ');
+const isCan = e => e.text.startsWith('Болисон: ');
+const isFin = e => isCan(e) || e.text.startsWith('Дууссан: ');   // хоёр угтвар ижил урттай (9)
 const body = e => isFin(e) ? e.text.slice(9) : e.text;
 const autoSub = e => isFin(e) && !e.parent && body(e).match(/^(.+?) › (.+)$/);   // "Дууссан: Main › Sub"
 // Нэг өдрийн бичлэгүүдийг мод болгоно: [{e, kids:[{e,label}]}] — эх нь
@@ -595,6 +599,7 @@ async function reportPdf(btn) {
 }
 
 // ── Ажлууд ──
+const isClosed = t => t.status === 'Хийсэн' || t.status === 'Болисон';
 const kind = seg('kind', v => $('#parent').hidden = v !== 'sub');
 const EXP = new Set();   // нээлттэй main-ууд (дахин ачаалахад хадгалагдана)
 function toggle(id, el) {
@@ -608,7 +613,7 @@ async function loadTasks() {
     const team = scope() === 'team';   // 👥 Баг бол багийн, эс бөгөөс хувийн ажлууд (sub нь main-аасаа өвлөнө)
     const all = (await (await api('/api/tasks')).json()).filter(t => (t.team === '1') === team);
     const byId = BYID = Object.fromEntries(all.map(t => [t.id, t]));
-    const isDone = t => t.status === 'Хийсэн' || PEND.has(t.id);   // хадгалагдаж байгааг дахин харуулахгүй
+    const isDone = t => isClosed(t) || PEND.has(t.id);   // хадгалагдаж байгааг дахин харуулахгүй
     // шүүлт: tag эсвэл 🔥 яаралтай. Сонголтыг TAGS + ажлууд дээрх tag-уудаас бүрдүүлнэ
     const f = $('#taskFilter').value, tagSet = [...new Set([...TAGS, ...all.map(t => t.tag).filter(Boolean)])];
     $('#taskFilter').innerHTML = '<option value="">Бүх ажил</option><option value="!urg">🔥 Яаралтай</option>' +
@@ -632,7 +637,8 @@ async function loadTasks() {
         <option value="📷">📷 Зураг нэмэх</option>
         <optgroup label="Tag">${TAGS.map(x => `<option value="tag:${esc(x)}">${esc(x)}</option>`).join('')}
           <option value="tag:+">＋ Шинэ tag...</option><option value="tag:">↺ Автомат</option><option value="tag:-">✕ Tag-гүй</option></optgroup>
-        ${d ? '' : `<option value="urg:${t.urgent ? '' : '1'}">${t.urgent ? '🔥 Яаралтай биш болгох' : '🔥 Яаралтай'}</option>
+        ${d ? '' : `<option value="🚫">🚫 Болисон</option>
+          <option value="urg:${t.urgent ? '' : '1'}">${t.urgent ? '🔥 Яаралтай биш болгох' : '🔥 Яаралтай'}</option>
           <option value="due">📅 Дуусах хугацаа...</option>${t.due ? '<option value="due:">✕ Хугацаа арилгах</option>' : ''}` +
           (t.parent ? '<option value="">↑ Main болгох</option>' : '') +
           mains.filter(m => m.id !== t.id && m.id !== t.parent).map(m => `<option value="${esc(m.id)}">↳ ${esc(m.text)}</option>`).join('')}
@@ -640,11 +646,11 @@ async function loadTasks() {
     const thumbs = t => t.photos ? `<div class="thumbs" onclick="event.stopPropagation()">${t.photos.split(',').map(p =>
         `<a href="/photos/${esc(p)}" target="_blank" rel="noopener"><img src="/photos/${esc(p)}" loading="lazy" alt=""></a>`).join('')}</div>` : '';
     // cnt = {open, total} — sub-тай main бол дарахад sub-ууд нээгдэнэ
-    const row = (t, d, nested, cnt) => `<div class="task${d ? ' done' : ''}${nested ? ' sub' : ''}" data-id="${esc(t.id)}">
-        <button class="check" ${d ? 'disabled' : `onclick="finish('${esc(t.id)}', this)"`} aria-label="Дууссан">${d ? '✓' : ''}</button>
+    const row = (t, d, nested, cnt) => `<div class="task${d ? ' done' : ''}${t.status === 'Болисон' ? ' can' : ''}${nested ? ' sub' : ''}" data-id="${esc(t.id)}">
+        <button class="check" ${d ? 'disabled' : `onclick="finish('${esc(t.id)}', this)"`} aria-label="Дууссан">${t.status === 'Болисон' ? '🚫' : d ? '✓' : ''}</button>
         <div style="flex:1"${cnt ? ` class="fold" onclick="toggle('${esc(t.id)}', this)"` : ''}><div class="t">${t.tag ? `<span class="tag">${esc(t.tag)}</span>` : ''}${t.urgent && !d ? '🔥 ' : ''}${name(t, nested)}${team && !nested ? `<span class="note"> · ${esc(nameOf(t.owner))}</span>` : ''}${dueTag(t, d)}${cnt
           ? ` <span class="cnt">${EXP.has(t.id) ? '▾' : '▸'} ${cnt.total - cnt.open}/${cnt.total}</span>` : ''}</div>${t.note ? `<div class="note">${esc(t.note)}</div>` : ''}
-        ${d ? `<div class="note">${esc(t.done)}</div>` : ''}${thumbs(t)}</div>${mover(t, d)}</div>`;
+        ${d ? `<div class="note">${t.status === 'Болисон' ? '<span class="no">Болисон</span>' : ''}${esc(t.done)}</div>` : ''}${thumbs(t)}</div>${mover(t, d)}</div>`;
     const tops = open.filter(t => !open.some(m => m.id === t.parent) && (hit(t) || open.some(s => s.parent === t.id && hit(s))));
     $('#taskList').innerHTML = tops.length ? tops.map(m => {
       const subs = open.filter(s => s.parent === m.id && hit(s)), total = all.filter(s => s.parent === m.id).length;
@@ -690,6 +696,7 @@ async function move(id, parent) {
     return toAct((main ? main.text + ' › ' : '') + t.text + (t.note ? ' — ' + t.note : '') +
                  (notes.length ? '\nТэмдэглэл:\n' + notes.map(n => '- ' + n.text).join('\n') : ''));
   }
+  if (parent === '🚫') { await finish(id, document.querySelector(`.task[data-id="${CSS.escape(id)}"] .check`), true); return loadTasks(); }
   if (parent === '📝') { NOTE = NOTE === id ? '' : id; return loadTasks(); }
   if (parent === 'due') {   // огноо сонгогч (утсан дээр календарь) — showPicker дэмжихгүй бол prompt
     const dp = $('#duePick');
@@ -729,7 +736,7 @@ async function renderNotes() {
   const id = NOTE;
   try {
     const list = NOTES = await (await api('/api/tasks/notes?id=' + encodeURIComponent(id))).json();
-    const t = BYID[id], main = t && !t.parent && t.status !== 'Хийсэн';   // main ажлын тэмдэглэлийг sub ажил болгож болно
+    const t = BYID[id], main = t && !t.parent && !isClosed(t);   // main ажлын тэмдэглэлийг sub ажил болгож болно
     box.innerHTML = (list.length ? list.map((n, i) => `<div class="nt" style="display:flex;gap:6px"><div style="flex:1"><time>${esc(n.date.slice(5))} ${esc(n.time)}${ME.login ? ' · ' + esc(nameOf(n.who)) : ''}</time>${esc(n.text)}</div>${main
         ? `<button class="cnt" style="border:0;align-self:start" onclick="toSubs('${esc(id)}', NOTES[${i}].text, this)">↳ Sub</button>` : ''}</div>`).join('')
       : '<p class="muted" style="margin:0">Тэмдэглэл алга.</p>') +
@@ -756,14 +763,14 @@ async function addNote(id, btn) {
   catch (e) { alert(e.message); btn.disabled = false; }
 }
 const PEND = new Set();
-async function finish(id, btn) {
-  const open = Object.values(BYID).filter(t => t.parent === id && t.status !== 'Хийсэн');
-  const subs = open.length > 0 && confirm(`${open.length} дэд ажил дуусаагүй байна:\n• ${open.map(t => t.text).join('\n• ')}\n\nТэдгээрийг хамт дуусгах уу?`);
-  const note = prompt('Юу хийж дуусгасан бэ? (заавал биш)');
+async function finish(id, btn, cancel = false) {   // cancel = 🚫 болисон
+  const open = Object.values(BYID).filter(t => t.parent === id && !isClosed(t));
+  const subs = open.length > 0 && confirm(`${open.length} дэд ажил дуусаагүй байна:\n• ${open.map(t => t.text).join('\n• ')}\n\nТэдгээрийг хамт ${cancel ? 'болиулах' : 'дуусгах'} уу?`);
+  const note = prompt(cancel ? 'Яагаад болисон бэ? (заавал биш)' : 'Юу хийж дуусгасан бэ? (заавал биш)');
   if (note === null) return;
   const row = btn.closest('.task');   // шууд ✓ + алга болох animation, хадгалалт ард нь явна
-  row.classList.add('done', 'bye'); btn.textContent = '✓'; btn.disabled = true; PEND.add(id);
-  try { await postJSON('/api/tasks/done', { id, note, subs }); }
+  row.classList.add('done', 'bye'); btn.textContent = cancel ? '🚫' : '✓'; btn.disabled = true; PEND.add(id);
+  try { await postJSON('/api/tasks/done', { id, note, subs, cancel }); }
   catch (e) { PEND.delete(id); row.classList.remove('done', 'bye'); btn.textContent = ''; btn.disabled = false; return alert(e.message); }
   await loadTasks(); PEND.delete(id);
 }
@@ -785,7 +792,7 @@ async function loadCal() {
     CALT = tasks.filter(t => t.due && (t.team === '1') === team); CALL = log;
   } catch (e) { $('#cal').innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
   const today = ymd(new Date());
-  const cls = t => t.status === 'Хийсэн' ? 'done' : t.due < today ? 'late' : '';
+  const cls = t => isClosed(t) ? 'done' : t.due < today ? 'late' : '';
   $('#cal').innerHTML = WDS.map(w => `<div class="wd">${w}</div>`).join('') + days.map(d => {
     const k = ymd(d), ts = CALT.filter(t => t.due === k), n = CALL.filter(e => e.date === k).length;
     return `<div class="d${d.getMonth() !== m ? ' out' : ''}${k === today ? ' today' : ''}${k === CALSEL ? ' sel' : ''}" onclick="calPick('${k}')">
@@ -805,9 +812,9 @@ function calDay() {
   const ts = CALT.filter(t => t.due === CALSEL), es = CALL.filter(e => e.date === CALSEL);
   $('#calDay').innerHTML = `<h2>${esc(day_label(CALSEL))}</h2>` +
     (ts.length ? '<p class="muted" style="margin:0 0 4px">Дуусах ажлууд</p>' + ts.map(t =>
-      `<div class="task${t.status === 'Хийсэн' ? ' done' : ''}"><div class="t" style="flex:1">${t.urgent ? '🔥 ' : ''}${t.tag ? `<span class="tag">${esc(t.tag)}</span>` : ''}${esc(t.text)}${scope() === 'team' ? `<span class="note"> · ${esc(nameOf(t.owner))}</span>` : ''}</div></div>`).join('') : '') +
+      `<div class="task${isClosed(t) ? ' done' : ''}"><div class="t" style="flex:1">${t.urgent ? '🔥 ' : ''}${t.tag ? `<span class="tag">${esc(t.tag)}</span>` : ''}${esc(t.text)}${scope() === 'team' ? `<span class="note"> · ${esc(nameOf(t.owner))}</span>` : ''}</div></div>`).join('') : '') +
     (es.length ? '<p class="muted" style="margin:10px 0 4px">Тайлан</p>' + es.map(e =>
-      `<div class="entry${isFin(e) ? ' fin' : ''}"><time>${esc(e.time)}</time>${by(e)}${e.tag ? `<span class="tag">${esc(e.tag)}</span>` : ''}${esc(e.text)}</div>`).join('') : '') +
+      `<div class="entry${isCan(e) ? ' can' : isFin(e) ? ' fin' : ''}"><time>${esc(e.time)}</time>${by(e)}${e.tag ? `<span class="tag">${esc(e.tag)}</span>` : ''}${esc(e.text)}</div>`).join('') : '') +
     (ts.length || es.length ? '' : '<p class="muted">Энэ өдөр юу ч алга.</p>') +
     `<div class="line"><input id="calText" placeholder="Энэ өдөр дуусах ажил нэмэх" onkeydown="if(event.key==='Enter')calAdd()">
        <button class="btn" onclick="calAdd()">+</button></div>`;

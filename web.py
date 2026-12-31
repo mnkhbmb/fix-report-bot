@@ -23,7 +23,7 @@ from aiohttp import web
 from fpdf import FPDF
 from PIL import Image, ImageOps
 
-from sheets import SHEET_ID, TAGS, USERS, ADMIN, can_see, db
+from sheets import CLOSED, SHEET_ID, TAGS, USERS, ADMIN, can_see, db
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # ponytail: эхний олдсон кирилл фонт — Railway-д fonts/DejaVuSans.ttf repo-д байх ёстой
@@ -184,7 +184,11 @@ def build_report_pdf(title: str, entries: list[dict]) -> bytes:
     pdf.cell(0, 12, f"{title} — Ажлын тайлан", align="C", new_x="LMARGIN", new_y="NEXT")
     by_day = defaultdict(list)
     for e in entries:
-        text = "✓ " + e["text"][9:] if e["text"].startswith("Дууссан: ") else e["text"]
+        text = e["text"]
+        if text.startswith("Дууссан: "):
+            text = "✓ " + text[9:]
+        elif text.startswith("Болисон: "):
+            text = "✗ " + text[9:] + " (болисон)"
         by = f"{e['by']}: " if e.get("by") else ""   # багийн тайланд хэн хийсэн
         by_day[e["date"]].append((f"[{e['tag']}] " if e.get("tag") else "") + by + text)
     for day in sorted(by_day):
@@ -383,11 +387,12 @@ async def tasks_done(request):
     d = await request.json()
     await _check(request, d.get("id", ""))
     s, tid = request.app["sheets"], d.get("id", "")
+    cancel = bool(d.get("cancel"))   # 🚫 болисон
     if d.get("subs"):   # main-ийг хаахад дуусаагүй дэд ажлуудыг хамт хаана
         for t in await db(s.get_tasks):
-            if t["parent"] == tid and t["status"] != "Хийсэн":
-                await db(s.finish_task, t["id"], "", request["me"])
-    text = await db(s.finish_task, tid, (d.get("note") or "").strip(), request["me"])
+            if t["parent"] == tid and t["status"] not in CLOSED:
+                await db(s.finish_task, t["id"], "", request["me"], cancel)
+    text = await db(s.finish_task, tid, (d.get("note") or "").strip(), request["me"], cancel)
     if text is None:
         return web.json_response({"error": "Ажил олдсонгүй"}, status=404)
     return web.json_response({"ok": True})

@@ -255,6 +255,15 @@ async def finish_subs():
         assert (await c.post("/api/tasks/done", json={"id": m2})).status == 200
     st = {t["id"]: t["status"] for t in s.get_tasks()}
     assert [st[x] == "Хийсэн" for x in (m1, a, b, m2, c_)] == [True, True, True, True, False]
+    # 🚫 болисон: main + дэд ажлууд, тайланд шалтгаантай орно; хаагдсан дэд ажлыг дахин хаахгүй
+    m3 = s.add_task("M3"); d_, e_ = s.add_task("d", m3), s.add_task("e", m3)
+    s.finish_task(d_, "")
+    async with TestClient(TestServer(web.make_app(s))) as c:
+        assert (await c.post("/api/tasks/done", json={"id": m3, "subs": True, "cancel": True, "note": "үнэтэй"})).status == 200
+    st = {t["id"]: t["status"] for t in s.get_tasks()}
+    assert (st[m3], st[d_], st[e_]) == ("Болисон", "Хийсэн", "Болисон")
+    assert [x["text"] for x in s.log[-2:]] == ["Болисон: M3 › e", "Болисон: M3 — үнэтэй"]
+    assert web.build_report_pdf("x", s.log)[:4] == b"%PDF"
 
 
 async def whisper_api():

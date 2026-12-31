@@ -77,6 +77,9 @@ USERS = {e.strip().lower(): n.strip() for e, _, n in
 ADMIN = next(iter(USERS), "")
 
 
+CLOSED = ("Хийсэн", "Болисон")   # хаагдсан ажлын төлөв (Болисон = цуцалсан)
+
+
 def can_see(t: dict, me: str) -> bool:
     """Багийн ажил бүгдэд, хувийн ажил зөвхөн эзэндээ."""
     return t["team"] == "1" or t["owner"] == me
@@ -107,7 +110,7 @@ TOO_HEADERS = [
 ]
 # K..R — системийн дүн (v3/VTMS). K = админы гараар дамжих ёстой (v3: админ өгсөн цаг + буфет бэлэн; VTMS: нийт),
 # N..Q = админгүй, шууд дансанд орсон (v3), R = гишүүний данснаас (мэдээлэл). L, M хоосон (хуучин томьёо байсан).
-TOO_REPORT_HEADERS = ["Систем (админаар)", "", "", "Kiosk QR", "POS", "Цэнэглэлт QR", "Цэнэглэлт POS", "Гишүүний данснаас"]
+TOO_REPORT_HEADERS = ["Систем (админаар)", "", "", "Kiosk QR", "POS", "Цэнэглэлт QR", "Цэнэглэлт POS", "Гишүүний данснаас", "Бүртгэсэн цаг"]
 # Салбарт нэг tab, доор нь ээлж бүрийн блок дараалж (нягтлангийн зураг шиг)
 SHIFTS = ["Өглөө", "Орой", "Бүтэн гараа"]
 AGU_HEADERS = ["Зүйл", "Тоо", "Сүүлд шинэчилсэн", "Тэмдэглэл", "Ангилал"]
@@ -229,6 +232,24 @@ HAALT_VIEW_HEAD = ["Огноо", "Админ", "Систем: админаар",
 _DIRECT = (("qr", 13), ("pos", 14), ("tqr", 15), ("tpos", 16), ("member", 17))
 
 
+HAALT_CUTOFF = 15   # цаг: үүнээс өмнө хаасан (09:00-ийн) хаалт өмнөх өдрийн тооцоонд орно
+
+
+def haalt_day(now: datetime) -> str:
+    d = now - timedelta(days=now.hour < HAALT_CUTOFF)
+    return f"{d.year}.{d.month}.{d.day}"
+
+
+def _haalt_row_day(r: list, shift: str) -> str:
+    """Мөрийн тооцооны өдөр. S багана (бүртгэсэн цаг) хоосон = 2026-12-31-ээс өмнөх хуучин мөр:
+    тэнд Орой ээлж хаасан (маргааш) өдрөөрөө бичигдсэн тул 1 хоног ухраана."""
+    a = _safe(r, 0).strip()
+    if shift != "Орой" or not _safe(r, 1).strip() or _safe(r, 18).strip() or not re.fullmatch(r"\d{4}\.\d{1,2}\.\d{1,2}", a):
+        return a
+    d = datetime.strptime(a, "%Y.%m.%d") - timedelta(days=1)
+    return f"{d.year}.{d.month}.{d.day}"
+
+
 def parse_haalt(rows: list, y: int, m: int) -> dict:
     """Тооцоо-{салбар}-ын түүхий мөрүүд → {("Өдөр"|"Орой", өдөр): {...}}. Бүтэн гараа → Өдөр. Нэг ээлжид хэд байвал нийлүүлнэ."""
     out, cur = {}, None
@@ -237,10 +258,10 @@ def parse_haalt(rows: list, y: int, m: int) -> dict:
         if a in SHIFTS:
             cur = a
             continue
-        mt = re.fullmatch(r"(\d{4})\.(\d{1,2})\.(\d{1,2})", a)
+        sh = _safe(r, 9).strip() or cur
+        mt = re.fullmatch(r"(\d{4})\.(\d{1,2})\.(\d{1,2})", _haalt_row_day(r, sh))
         if not mt or not _safe(r, 1).strip() or (int(mt[1]), int(mt[2])) != (y, m):
             continue
-        sh = _safe(r, 9).strip() or cur
         e = out.setdefault(("Орой" if sh == "Орой" else "Өдөр", int(mt[3])),
                            {"worker": [], "notes": [], "cash": 0, "zardal": 0, "qpay": 0, "kart": 0, "report": None,
                             **{k: None for k, _ in _DIRECT}})
@@ -844,7 +865,7 @@ class SheetsClient:
             hours = p["night"] if shift == "Орой" else p["day"]
             self._append_row(tab, [today, p["name"], b, shift, _fmt(hours), _fmt(p["rate"]), by],
                              IRTS_SHEET_ID)
-            added.append(f"{p['name']} ({shift}, {_fmt(hours)}ц)")
+            added.append((p.get("role", ""), f"{p['name']} ({shift}, {_fmt(hours)}ц)"))
         return {"added": added, "skipped": skipped}
 
     def irts_done(self, date: str, shift: str) -> set:
@@ -1169,17 +1190,17 @@ class SheetsClient:
         return [{"date": _safe(r, 1), "time": _safe(r, 2), "text": _safe(r, 3), "who": _safe(r, 4) or ADMIN}
                 for r in self._get_rows(TAB_NOTE)[1:] if _safe(r, 0) == tid]
 
-    def finish_task(self, tid: str, note: str, who: str = "") -> Optional[str]:
-        """Ажлыг дуусгаж, тайланд бичнэ ("Main › Sub" хэлбэрээр). Ажлын текстийг буцаана."""
+    def finish_task(self, tid: str, note: str, who: str = "", cancel: bool = False) -> Optional[str]:
+        """Ажлыг дуусгаж (cancel=True бол болиулж), тайланд бичнэ ("Main › Sub" хэлбэрээр). Ажлын текстийг буцаана."""
         tasks = {t["id"]: t for t in self.get_tasks()}
         row = self._find_row(TAB_TASK, 0, tid)
         if row is None or tid not in tasks:
             return None
         t = tasks[tid]
-        self._update_row(TAB_TASK, row, [tid, t["text"], "Хийсэн", t["created"], _now(), note, t["parent"]])
+        self._update_row(TAB_TASK, row, [tid, t["text"], CLOSED[cancel], t["created"], _now(), note, t["parent"]])
         main = tasks.get(t["parent"])
         name = f"{main['text']} › {t['text']}" if main else t["text"]
-        self.add_log(f"Дууссан: {name}" + (f" — {note}" if note else ""), tag=t["tag"], who=who, team=t["team"])
+        self.add_log(f"{'Болисон' if cancel else 'Дууссан'}: {name}" + (f" — {note}" if note else ""), tag=t["tag"], who=who, team=t["team"])
         return t["text"]
 
     # ── Тооцоо / Хаалт ─────────────────────────────────────────────────────────
@@ -1228,8 +1249,8 @@ class SheetsClient:
             return False
         d = direct or {}
         data = [{"range": f"'{tab}'!K{n}:R{n}", "values": [[admin, "", ""] + [d.get(k, "") for k, _ in _DIRECT]]}]
-        data += [{"range": f"'{tab}'!K{i}:R{i}", "values": [TOO_REPORT_HEADERS]}   # толгой
-                 for i, r in enumerate(rows, start=1) if r and r[0] == "Огноо" and _safe(r, 17) != TOO_REPORT_HEADERS[7]]
+        data += [{"range": f"'{tab}'!K{i}:S{i}", "values": [TOO_REPORT_HEADERS]}   # толгой
+                 for i, r in enumerate(rows, start=1) if r and r[0] == "Огноо" and _safe(r, 18) != TOO_REPORT_HEADERS[8]]
         self.svc.values().batchUpdate(spreadsheetId=REPORT_SHEET_ID,
                                       body={"valueInputOption": "RAW", "data": data}).execute()
         return True
@@ -1251,16 +1272,16 @@ class SheetsClient:
 
     @staticmethod
     def _find_haalt_row(rows: list, shift: str, date_str: str):
-        """Тухайн ээлжийн блок доторх өдрийн мөрийн дугаарыг олно (1-based)."""
-        current = None
+        """Тооцооны өдөр + ээлжийн сүүлийн мөрийн дугаарыг олно (1-based)."""
+        current = found = None
         for i, r in enumerate(rows, start=1):
             c = (r[0].strip() if r else "")
             if c in SHIFTS:
                 current = c
             # J баганад ээлж бичигдсэн (доор нэмэгдсэн) мөр бол блокоос үл хамаарна
-            elif c == date_str and (r[9].strip() if len(r) > 9 and r[9].strip() else current) == shift:
-                return i
-        return None
+            elif (sh := _safe(r, 9).strip() or current) == shift and _haalt_row_day(r, sh) == date_str:
+                found = i
+        return found
 
     def get_haalt(self, branch: str, shift: str, date_str: str):
         """/tulgalt-д: тухайн өдөр/ээлжийн бүртгэсэн haalt (add_haalt-ийн буцаадагтай ижил хэлбэр) эсвэл None."""
@@ -1275,7 +1296,7 @@ class SheetsClient:
         if not r or not r[1]:   # мөр бий ч бөглөөгүй
             return None
         num = lambda v: int(re.sub(r"[^\d-]", "", v) or 0)
-        return {"date": r[0], "worker": r[1], "cash": num(r[2]), "zardal": num(r[3]),
+        return {"date": date_str, "worker": r[1], "cash": num(r[2]), "zardal": num(r[3]),
                 "qpay": num(r[5]), "kart": num(r[6])}
 
     def add_haalt(self, branch: str, shift: str, worker: str,
@@ -1290,25 +1311,28 @@ class SheetsClient:
         """
         net_total = cash + kart
         now = datetime.now()
-        today = f"{now.year}.{now.month}.{now.day}"
+        today = haalt_day(now)
 
         tab = f"{TOO_PREFIX}{branch}"
         self._ensure_sheet_exists(tab, REPORT_SHEET_ID)
 
         rows = self._get_rows(tab, REPORT_SHEET_ID)
         if not any(rows):   # хоосон tab → бүх ээлжийн блокоор сарыг мөрлөнө
-            self._seed_month(tab, now)
+            self._seed_month(tab, datetime.strptime(today, "%Y.%m.%d"))
             rows = self._get_rows(tab, REPORT_SHEET_ID)
 
         values = [today, worker, str(cash), str(zardal), notes,
                   str(qpay), str(kart), str(net_total), reported_by]
 
+        stamp = now.strftime("%Y-%m-%d %H:%M")
         row_num = self._find_haalt_row(rows, shift, today)
-        if row_num:
+        # Өөр ажилтны хаалтыг дарж бичихгүй (жш 09:00-д "Өглөө" гэж андуурвал) — шинэ мөр болж, сарын табд нийлнэ
+        if row_num and _safe(rows[row_num - 1], 1).strip().lower() in ("", worker.strip().lower()):
             self._update_row(tab, row_num, values, REPORT_SHEET_ID)
+            self._update_cell(tab, row_num, "S", stamp, REPORT_SHEET_ID)
         else:
             # ponytail: сар солигдоход блок үүсдэггүй → доор нэмнэ; J баганад ээлжийг тэмдэглэнэ (get_haalt хайна)
-            self._append_row(tab, values + [shift], REPORT_SHEET_ID)
+            self._append_row(tab, values + [shift] + [""] * 8 + [stamp], REPORT_SHEET_ID)
 
         return {
             "date":      today,
