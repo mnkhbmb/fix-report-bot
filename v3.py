@@ -198,6 +198,6 @@ def ended_since(branch: str, since: datetime) -> list[dict]:
 
 
 def haalt_key(date: str, shift: str) -> tuple[str, str]:
-    """v3 ээлж (эхэлсэн өдөр, Өдөр|Орой) → haalt мөр (Өглөө|Орой, 'Y.M.D'): шөнийн haalt маргааш өглөө бичигддэг."""
-    d = datetime.strptime(date, "%Y-%m-%d") + timedelta(days=shift == "Орой")
+    """v3 ээлж (эхэлсэн өдөр, Өдөр|Орой) → haalt мөр (Өглөө|Орой, 'Y.M.D'): хоёул эхэлсэн өдрөөрөө (sheets.haalt_day)."""
+    d = datetime.strptime(date, "%Y-%m-%d")
     return ("Өглөө" if shift == "Өдөр" else "Орой"), f"{d.year}.{d.month}.{d.day}"

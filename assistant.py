@@ -7,7 +7,7 @@ import json
 import os
 from datetime import datetime
 
-from sheets import TAGS, USERS, can_see, db
+from sheets import CLOSED, TAGS, USERS, can_see, db
 
 MODEL = "claude-opus-5-5"
 WD = ["Даваа", "Мягмар", "Лхагва", "Пүрэв", "Баасан", "Бямба", "Ням"]
@@ -81,7 +81,7 @@ def run_tool(sheets, name: str, a: dict, actions: list, me: str = "") -> str:
         if a.get(k) and name != "get_log":
             sheets.task_for(a[k], me)
     if name == "list_tasks":
-        return json.dumps([t for t in sheets.get_tasks() if t["status"] != "Хийсэн" and can_see(t, me)], ensure_ascii=False)
+        return json.dumps([t for t in sheets.get_tasks() if t["status"] not in CLOSED and can_see(t, me)], ensure_ascii=False)
     if name == "add_task":
         return "Нэмэгдлээ: " + sheets.add_task(a["text"], a.get("parent", ""), a.get("tag", ""),
                                                "1" if a.get("urgent") else "", a.get("due", ""), me, team)
