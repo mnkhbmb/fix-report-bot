@@ -235,8 +235,14 @@ _DIRECT = (("qr", 13), ("pos", 14), ("tqr", 15), ("tpos", 16), ("member", 17))
 HAALT_CUTOFF = 15   # цаг: үүнээс өмнө хаасан (09:00-ийн) хаалт өмнөх өдрийн тооцоонд орно
 
 
-def haalt_day(now: datetime) -> str:
-    d = now - timedelta(days=now.hour < HAALT_CUTOFF)
+HAALT_NIGHT = 18    # Орой ээлж үүнээс өмнө эхлээгүй → 15–18 цагт илгээсэн Орой нь өнгөрсөн шөнийнх (засвар)
+FIX_TAB = "Хаалт засвар"   # /haalt-ын засварын түүх; тооцоонд орохгүй
+FIX_LOG_HEADERS = ["Зассан цаг", "Салбар", "Өдөр", "Ээлж", "Хуучин: ажилтан", "Бэлэн", "Зардал", "QPay", "Карт", "Задаргаа",
+                   "Шинэ: ажилтан", "Бэлэн", "Зардал", "QPay", "Карт", "Задаргаа", "Шалтгаан", "Хэн", "Анх бүртгэсэн"]
+
+
+def haalt_day(now: datetime, shift: str = "") -> str:
+    d = now - timedelta(days=now.hour < (HAALT_NIGHT if shift == "Орой" else HAALT_CUTOFF))
     return f"{d.year}.{d.month}.{d.day}"
 
 
@@ -1247,6 +1253,8 @@ class SheetsClient:
         n = self._find_haalt_row(rows, shift, date_str)
         if not n:
             return False
+        if any(_num(_safe(rows[i - 1], 10)) == admin != 0 for i in self._haalt_rows(rows, shift, date_str) if i != n):
+            return True   # нэг ээлжийг 2 хүн хувааж хаасан: системийн дүн нөгөө мөрөнд нь бий, давхар нийлэхгүй
         d = direct or {}
         data = [{"range": f"'{tab}'!K{n}:R{n}", "values": [[admin, "", ""] + [d.get(k, "") for k, _ in _DIRECT]]}]
         data += [{"range": f"'{tab}'!K{i}:S{i}", "values": [TOO_REPORT_HEADERS]}   # толгой
@@ -1265,6 +1273,8 @@ class SheetsClient:
             if not n:
                 missing.append((shift, ds)); continue
             data.append({"range": f"'{tab}'!K{n}:R{n}", "values": [[admin, "", ""] + [d.get(k, "") for k, _ in _DIRECT]]})
+            data += [{"range": f"'{tab}'!K{i}:R{i}", "values": [[""] * 8]}   # нийлбэр нь сүүлийн мөрөнд; бусдыг хоосолно
+                     for i in self._haalt_rows(rows, shift, ds) if i != n]
         if data:
             self.svc.values().batchUpdate(spreadsheetId=REPORT_SHEET_ID,
                                           body={"valueInputOption": "RAW", "data": data}).execute()
@@ -1272,15 +1282,19 @@ class SheetsClient:
 
     @staticmethod
     def _find_haalt_row(rows: list, shift: str, date_str: str):
-        """Тооцооны өдөр + ээлжийн сүүлийн мөрийн дугаарыг олно (1-based)."""
-        current = found = None
+        """Тооцооны өдөр + ээлжийн сүүлийн мөрийн дугаар (1-based) эсвэл None."""
+        return (SheetsClient._haalt_rows(rows, shift, date_str) or [None])[-1]
+
+    @staticmethod
+    def _haalt_rows(rows: list, shift: str, date_str: str) -> list:
+        current, found = None, []
         for i, r in enumerate(rows, start=1):
             c = (r[0].strip() if r else "")
             if c in SHIFTS:
                 current = c
             # J баганад ээлж бичигдсэн (доор нэмэгдсэн) мөр бол блокоос үл хамаарна
             elif (sh := _safe(r, 9).strip() or current) == shift and _haalt_row_day(r, sh) == date_str:
-                found = i
+                found.append(i)
         return found
 
     def get_haalt(self, branch: str, shift: str, date_str: str):
@@ -1292,26 +1306,31 @@ class SheetsClient:
             print(f"get_haalt: '{tab}' уншиж чадсангүй: {e}")
             return None   # tab алга
         n = self._find_haalt_row(rows, shift, date_str)
-        r = (rows[n - 1] + [""] * 9)[:9] if n else None
-        if not r or not r[1]:   # мөр бий ч бөглөөгүй
+        return self._haalt_dict(rows[n - 1], date_str) if n else None
+
+    @staticmethod
+    def _haalt_dict(r: list, date_str: str):
+        if not _safe(r, 1).strip():   # мөр бий ч бөглөөгүй
             return None
-        num = lambda v: int(re.sub(r"[^\d-]", "", v) or 0)
-        return {"date": date_str, "worker": r[1], "cash": num(r[2]), "zardal": num(r[3]),
-                "qpay": num(r[5]), "kart": num(r[6])}
+        num = lambda i: int(re.sub(r"[^\d-]", "", _safe(r, i)) or 0)
+        return {"date": date_str, "worker": _safe(r, 1).strip(), "cash": num(2), "zardal": num(3), "notes": _safe(r, 4).strip(),
+                "qpay": num(5), "kart": num(6), "stamp": _safe(r, 18).strip()}
 
     def add_haalt(self, branch: str, shift: str, worker: str,
                   cash: int, zardal: int, qpay: int, kart: int,
-                  notes: str, reported_by: str) -> dict:
+                  notes: str, reported_by: str, mode: str = "", reason: str = "", now: datetime | None = None) -> dict:
         """
         Ээлжийн хаалт (тооцоо) бүртгэнэ. Салбарт нэг tab: 'Тооцоо-{салбар}',
         дотор нь Өглөө/Орой/Бүтэн гараа блокууд дараалж.
         Эхний бичилтэд (tab хоосон) бүх блокийг тухайн сарын өдрүүдээр мөрлөнө.
         Хаалт нь ээлж+өдрийнхөө мөрөнд бичигдэнэ.
         Нийт орлого = Бэлэн мөнгө + Карт данс (нягтлангийн sheet-тэй адил).
+        Тэр өдөр, ээлжид хаалт байвал mode="" → юу ч бичихгүй, {"saved": False, "old": ...} буцаана;
+        mode="fix" → хуучныг засварын түүхэнд хийгээд сольно; mode="new" → тусдаа хаалт болгож нэмнэ.
         """
         net_total = cash + kart
-        now = datetime.now()
-        today = haalt_day(now)
+        now = now or datetime.now()   # анх илгээсэн цаг: шалтгаан бичиж байхад 15:00 өнгөрсөн ч өдөр нь солигдохгүй
+        today = haalt_day(now, shift)
 
         tab = f"{TOO_PREFIX}{branch}"
         self._ensure_sheet_exists(tab, REPORT_SHEET_ID)
@@ -1325,24 +1344,28 @@ class SheetsClient:
                   str(qpay), str(kart), str(net_total), reported_by]
 
         stamp = now.strftime("%Y-%m-%d %H:%M")
-        row_num = self._find_haalt_row(rows, shift, today)
-        # Өөр ажилтны хаалтыг дарж бичихгүй (жш 09:00-д "Өглөө" гэж андуурвал) — шинэ мөр болж, сарын табд нийлнэ
-        if row_num and _safe(rows[row_num - 1], 1).strip().lower() in ("", worker.strip().lower()):
+        result = {"date": today, "branch": branch, "shift": shift, "worker": worker, "cash": cash, "zardal": zardal,
+                  "qpay": qpay, "kart": kart, "notes": notes, "net_total": net_total, "saved": True, "old": None}
+        found = self._haalt_rows(rows, shift, today)
+        # ижил нэртэй мөрийг эхэнд, үгүй бол сүүлийнх
+        row_num = next((n for n in reversed(found) if _safe(rows[n - 1], 1).strip().lower() == worker.strip().lower()),
+                       found[-1] if found else None)
+        old = self._haalt_dict(rows[row_num - 1], today) if row_num else None
+        same = bool(old) and all(old[k] == result[k] for k in ("worker", "cash", "zardal", "qpay", "kart", "notes"))
+        if same or (old and not mode):
+            return {**result, "saved": False, "old": old, "same": same}
+        if old and mode == "fix":
+            # түүхийг ЭХЭЛЖ бичнэ — дараагийн алхам унасан ч хуучин дүн алдагдахгүй
+            self._ensure_tab(FIX_TAB, FIX_LOG_HEADERS, REPORT_SHEET_ID)
+            vals = lambda h: [h[k] for k in ("worker", "cash", "zardal", "qpay", "kart", "notes")]
+            self._append_row(FIX_TAB, [datetime.now().strftime("%Y-%m-%d %H:%M"), branch, today, shift] + vals(old)
+                             + vals(result) + [reason, reported_by, old["stamp"]], REPORT_SHEET_ID)
+            result["old"] = old
+        if row_num and mode != "new":
             self._update_row(tab, row_num, values, REPORT_SHEET_ID)
             self._update_cell(tab, row_num, "S", stamp, REPORT_SHEET_ID)
         else:
             # ponytail: сар солигдоход блок үүсдэггүй → доор нэмнэ; J баганад ээлжийг тэмдэглэнэ (get_haalt хайна)
             self._append_row(tab, values + [shift] + [""] * 8 + [stamp], REPORT_SHEET_ID)
 
-        return {
-            "date":      today,
-            "branch":    branch,
-            "shift":     shift,
-            "worker":    worker,
-            "cash":      cash,
-            "zardal":    zardal,
-            "qpay":      qpay,
-            "kart":      kart,
-            "notes":     notes,
-            "net_total": net_total
-        }
+        return result
