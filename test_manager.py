@@ -116,6 +116,13 @@ assert not s.set_haalt_report("x", "Бүтэн гараа", "2026.12.24", 1)
 d = sent[0]["data"]
 assert d[0] == {"range": "'Тооцоо-x'!K6:R6", "values": [[4000, "", "", 71959, "", "", 3000, ""]]}
 assert [x["range"] for x in d[1:]] == ["'Тооцоо-x'!K2:S2", "'Тооцоо-x'!K5:S5"]
+# Хувааж хаасан ээлж: системийн дүн 2 мөрөнд давхардахгүй
+s.data["Тооцоо-y"] = [["2026.12.31", "А", "1"] + [""] * 6 + ["Орой", "5000"] + [""] * 7 + ["x"], ["2026.12.31", "Б", "2"] + [""] * 6 + ["Орой"] + [""] * 8 + ["x"]]
+sent.clear()
+assert s.set_haalt_report("y", "Орой", "2026.12.31", 5000) and not sent
+assert s.set_haalt_report("y", "Орой", "2026.12.31", 7000) and sent[0]["data"][0]["range"] == "'Тооцоо-y'!K2:R2"
+sent.clear(); assert s.set_haalt_reports("y", [("Орой", "2026.12.31", 12000, {})]) == []
+assert [(x["range"][-5:], x["values"][0][0]) for x in sent[0]["data"]] == [("K2:R2", 12000), ("K1:R1", "")]
 # Сарын тооцоо: Бүтэн гараа → Өдөр, J тэмдэгтэй мөр, нэг өдрийн 2 мөр нийлнэ, өөр сар орохгүй
 raw = [["Өглөө"], sh.TOO_HEADERS,
        ["2026.12.1", "Мөнхболд", "10,000", "0", "хоол", "", "42000", "", "", "", "52000", "", "", "45,500", "32000", "", "40000", "65486"],
@@ -167,6 +174,43 @@ async def _view():
     assert [o.label for o in v.sel.options] == ["Дөлгөөн", "Очмаа"] and [p["name"] for p in v.staff] == ["Дөлгөөн", "Очмаа"]
 import asyncio; asyncio.run(_view())
 print(txt)
+# /haalt засвар: хуучин → шинэ, шалтгаан; анхны хаалт өөрчлөгдөөгүй хэлбэрээр
+base = {"branch": "4-муис", "shift": "Орой", "date": "2026.12.30", "worker": "Шид-Очир", "cash": 27000, "kart": 1247670, "zardal": 78600,
+        "qpay": 0, "notes": "a", "net_total": 1274670, "saved": True, "old": None}
+em = B.haalt_embed(base, "lof4")
+assert "ЗАСВАР" not in em.title and "~~" not in em.fields[0].value and len(em.fields) == 2
+fx = {**base, "old": {**base, "cash": 40500, "stamp": "2026-12-31 08:30"}}
+em = B.haalt_embed(fx, "lof4", "буруу тоолсон")
+assert "ЗАСВАР" in em.title and "~~40,500₮~~ → `27,000₮`" in em.fields[0].value and "~~1,288,170₮~~ → `1,274,670₮`" in em.fields[0].value
+assert em.fields[-1].value == "буруу тоолсон" and "анх 12/31 08:30" in em.footer.text and B.haalt_changes(fx) == ["Бэлэн мөнгө 40,500₮ → 27,000₮"]
+assert "ХАДГАЛАГДААГҮЙ" in B.haalt_exists_embed(fx).title
+
+
+class _Msg:
+    def __init__(s): s.edits = []
+    async def edit(s, **k): s.edits.append(k)
+class _I:   # хуурамч interaction
+    def __init__(s): s.user = type("U", (), {"id": 1, "__str__": lambda u: "lof4"})(); s.sent, s.msg, s.response, s.followup = [], _Msg(), s, s
+    async def defer(s, **k): pass
+    async def send(s, *a, **k): s.sent.append((a, k)); return s.msg
+    async def edit_message(s, **k): s.sent.append(((), k))
+    async def send_message(s, *a, **k): s.sent.append((a, k))
+async def _fix_flow():
+    calls, posts = [], []
+    def add(**d): calls.append(d); return {**fx, "same": False, "saved": bool(d["mode"])}
+    B.client.sheets = type("S", (), {"add_haalt": staticmethod(add), "haalt_month": staticmethod(lambda *a: posts.append(a))})()
+    async def mg(t): posts.append(t)
+    B.to_mgmt = mg
+    data = {k: base[k] for k in ("branch", "shift", "worker", "cash", "kart", "zardal", "qpay", "notes")}
+    i = _I(); await B.save_haalt(i, data)
+    v = i.sent[0][1]["view"]
+    assert [b.label for b in v.children] == ["Засвар", "Болих"] and not posts   # ижил нэр → "Тусдаа хаалт" алга
+    await v.finish(i, "fix", "буруу тоолсон"); await v.finish(i, "fix", "x")   # 2 дахь даралт хадгалахгүй
+    assert [c["mode"] for c in calls] == ["", "fix"] and "ЗАСВАР" in i.msg.edits[0]["embed"].title and i.msg.edits[0]["view"] is None
+    assert "40,500₮ → 27,000₮" in posts[0] and "буруу тоолсон" in posts[0] and posts[1] == ("4-муис", "2026-12")
+    v = B.HaaltExistsView({**data, "worker": "Shid"}, fx["old"], 1)
+    assert len(v.children) == 3
+asyncio.run(_fix_flow())
 print("ok v3 flags")
 assert v3.haalt_key("2026-12-26", "Орой") == ("Орой", "2026.12.26") and v3.haalt_key("2026-12-31", "Орой") == ("Орой", "2026.12.31")
 assert v3.haalt_key("2026-12-26", "Өдөр") == ("Өглөө", "2026.12.26")

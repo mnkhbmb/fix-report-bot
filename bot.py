@@ -482,48 +482,146 @@ class HaaltModal(ui.Modal, title="🧮 Ээлжийн хаалт"):
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer()
 
-        cash_n   = _parse_int(self.cash.value)
-        kart_n   = _parse_int(self.kart.value)
-        zardal_n = _parse_int(self.zardal.value)
-        qpay_n   = _parse_int(self.qpay.value)
+        await save_haalt(interaction, dict(
+            branch=self.branch, shift=self.shift, worker=self.worker.strip(),
+            cash=_parse_int(self.cash.value), kart=_parse_int(self.kart.value),
+            zardal=_parse_int(self.zardal.value), qpay=_parse_int(self.qpay.value),
+            notes=(self.notes.value or "").strip(), reported_by=str(interaction.user), now=datetime.now()))
 
-        result = await db(client.sheets.add_haalt,
-            branch=self.branch, shift=self.shift,
-            worker=self.worker.strip(),
-            cash=cash_n, zardal=zardal_n, qpay=qpay_n, kart=kart_n,
-            notes=(self.notes.value or "").strip(),
-            reported_by=str(interaction.user)
-        )
 
-        shift_emoji = SHIFT_EMOJI.get(self.shift, "🕘")
-        embed = discord.Embed(
-            title=f"{shift_emoji} {result['date']} — {self.shift}",
-            description=f"**{self.branch}** · {result['worker']}",
-            color=0x2ECC71
-        )
+HAALT_FIELDS = (("cash", "Бэлэн мөнгө"), ("kart", "Карт данс"), ("qpay", "Mobile qpay"), ("zardal", "Зардал"))
 
-        lines = [
-            f"**Бэлэн мөнгө** — `{cash_n:,}₮`",
-            f"**Карт данс**  — `{kart_n:,}₮`",
-        ]
-        if qpay_n:
-            lines.append(f"**Mobile qpay** — `{qpay_n:,}₮`")
-        if zardal_n:
-            lines.append(f"**Зардал** — `{zardal_n:,}₮`")
-        lines.append("━━━━━━━━━━━━━━━━━")
-        lines.append(f"**🧮 Нийт орлого** — `{result['net_total']:,}₮`")
-        embed.add_field(name="💰 Дүн", value="\n".join(lines), inline=False)
 
-        if result.get("notes"):
-            embed.add_field(name="📝 Зардлын задаргаа", value=result["notes"], inline=False)
-        embed.set_footer(text=f"Бүртгэсэн: {interaction.user}")
+def haalt_changes(r: dict) -> list[str]:
+    """Засварын өөрчлөгдсөн зүйлс: "Бэлэн мөнгө 40,500₮ → 27,000₮"."""
+    o = r["old"]
+    out = [f"{name} {o[k]:,}₮ → {r[k]:,}₮" for k, name in HAALT_FIELDS if o[k] != r[k]]
+    if o["worker"] != r["worker"]:
+        out.append(f"Ажилтан {o['worker']} → {r['worker']}")
+    if o["notes"] != r["notes"]:
+        out.append("Зардлын задаргаа өөрчлөгдсөн")
+    return out
 
-        await interaction.followup.send(embed=embed)
-        # Тулгалтыг админд биш, удирдлагын тусдаа сувагт илгээнэ
+
+def haalt_embed(r: dict, user, reason: str = "") -> discord.Embed:
+    o = r["old"]
+    embed = discord.Embed(title=("✏️ ЗАСВАР · " if o else "") + f"{SHIFT_EMOJI.get(r['shift'], '🕘')} {r['date']} — {r['shift']}",
+                          description=f"**{r['branch']}** · " + (f"~~{o['worker']}~~ → " if o and o["worker"] != r["worker"] else "")
+                                      + r["worker"], color=0xE67E22 if o else 0x2ECC71)
+
+    def money(name, new, old):
+        return f"**{name}** — " + (f"~~{old:,}₮~~ → " if old is not None and old != new else "") + f"`{new:,}₮`"
+    lines = [money(name, r[k], o and o[k]) for k, name in HAALT_FIELDS if k in ("cash", "kart") or r[k] or (o and o[k])]
+    lines += ["━━━━━━━━━━━━━━━━━", money("🧮 Нийт орлого", r["net_total"], o and o["cash"] + o["kart"])]
+    embed.add_field(name="💰 Дүн", value="\n".join(lines), inline=False)
+    if r["notes"]:
+        embed.add_field(name="📝 Зардлын задаргаа" + (" (өөрчлөгдсөн)" if o and o["notes"] != r["notes"] else ""),
+                        value=r["notes"], inline=False)
+    if o:
+        embed.add_field(name="❓ Засварын шалтгаан", value=reason, inline=False)
+    embed.set_footer(text=f"{'Зассан' if o else 'Бүртгэсэн'}: {user}" + (f" · {datetime.now():%m/%d %H:%M}" if o else "")
+                          + (f" (анх {o['stamp'][5:].replace('-', '/')})" if o and o["stamp"] else ""))
+    return embed
+
+
+def haalt_exists_embed(r: dict) -> discord.Embed:
+    o = r["old"]
+    return discord.Embed(
+        title=f"⚠️ ХАДГАЛАГДААГҮЙ — {r['date']} {r['shift']} хаалт аль хэдийн байна", color=0xF1C40F,
+        description=f"**Бүртгэлтэй:** {o['worker']} · " + " · ".join(f"{n} `{o[k]:,}₮`" for k, n in HAALT_FIELDS if o[k] or k == "cash")
+                    + "\n**Өөрчлөгдөх нь:** " + " · ".join(haalt_changes(r))
+                    + "\n\nЗасаж байгаа бол **✏️ Засвар** дарж шалтгаанаа бичнэ үү. Өдөр, ээлжээ андуурсан бол **Болих**.")
+
+
+class FixReasonModal(ui.Modal, title="✏️ Хаалт засах"):
+    reason = ui.TextInput(label="Яагаад засаж байна вэ?", min_length=3, max_length=300,
+                          placeholder="жш: бэлэн мөнгийг буруу тоолсон")
+
+    def __init__(self, view):
+        super().__init__()
+        self.v = view
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self.v.finish(interaction, "fix", self.reason.value.strip())
+
+
+class HaaltExistsView(ui.View):
+    """Тухайн өдөр, ээлжид хаалт байхад: засвар (шалтгаантай) / тусдаа хаалт (өөр хүн) / болих."""
+    def __init__(self, data: dict, old: dict, user_id: int):
+        super().__init__(timeout=840)   # webhook token 15 минут хүчинтэй
+        self.data, self.user_id, self.message, self.busy = data, user_id, None, False
+        if old["worker"].lower() == data["worker"].lower():
+            self.remove_item(self.other)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.user_id and not self.busy:
+            return True
+        await interaction.response.send_message("Хаалтыг илгээсэн хүн л дарна.", ephemeral=True)
+        return False
+
+    async def on_timeout(self):
+        if self.message and not self.busy:
+            await self.message.edit(content="⌛ Хугацаа дууссан, шинэ дүн **хадгалагдаагүй**. Засах бол `/haalt` дахин илгээнэ үү.", view=None)
+
+    async def finish(self, interaction: discord.Interaction, mode: str, reason: str = ""):
+        if self.busy:
+            return await interaction.response.send_message("Аль хэдийн хадгалж байна.", ephemeral=True)
+        self.busy = True
+        await interaction.response.defer()
         try:
-            await send_tulgalt(self.branch, self.shift, result, interaction.user)
-        except Exception as e:
-            print("tulgalt error:", e)
+            await save_haalt(interaction, self.data, mode, reason, self.message)
+        except Exception:
+            self.busy = False   # дахин дарж болно
+            await interaction.followup.send("⚠ Хадгалж чадсангүй, дахин оролдоно уу.", ephemeral=True)
+            raise
+        self.stop()
+
+    @ui.button(label="Засвар", emoji="✏️", style=discord.ButtonStyle.primary)
+    async def fix(self, interaction: discord.Interaction, _):
+        await interaction.response.send_modal(FixReasonModal(self))
+
+    @ui.button(label="Тусдаа хаалт (өөр хүн)", emoji="➕", style=discord.ButtonStyle.secondary)
+    async def other(self, interaction: discord.Interaction, _):
+        await self.finish(interaction, "new")
+
+    @ui.button(label="Болих", style=discord.ButtonStyle.danger)
+    async def cancel(self, interaction: discord.Interaction, _):
+        self.stop()
+        await interaction.response.edit_message(content="Болиулсан, өмнөх хаалт хэвээр.", embed=None, view=None)
+
+
+async def save_haalt(interaction: discord.Interaction, data: dict, mode: str = "", reason: str = "", message=None):
+    """message = "аль хэдийн байна" гэсэн мессеж; хадгалсны дараа түүнийг эцсийн хаалтаар солино."""
+    r = await db(client.sheets.add_haalt, **data, mode=mode, reason=reason)
+    if not r["saved"]:
+        if r["same"]:
+            text = f"ℹ {r['date']} {r['shift']} хаалт яг ийм дүнтэй бүртгэлтэй байна, өөрчлөлт алга."
+            return await (message.edit(content=text, embed=None, view=None) if message else interaction.followup.send(text))
+        view = HaaltExistsView(data, r["old"], interaction.user.id)
+        view.message = await interaction.followup.send(embed=haalt_exists_embed(r), view=view, wait=True)
+        return
+    embed = haalt_embed(r, interaction.user, reason)
+    if message:
+        await message.edit(content=None, embed=embed, view=None)
+    else:
+        await interaction.followup.send(embed=embed)
+    # Тулгалтыг админд биш, удирдлагын тусдаа сувагт илгээнэ
+    try:
+        if r["old"]:
+            await to_mgmt(f"✏️ **Хаалт засвар** — {r['branch']} · {r['date']} {r['shift']} · {r['worker']}\n"
+                          + "\n".join(f"• {x}" for x in haalt_changes(r)) + f"\n**Шалтгаан:** {reason} · {interaction.user}")
+        if r["old"] and not _fresh(r["old"]["stamp"]):   # хожуу засвар: одоогийн ээлжийн дүнг хуучин мөрөнд бичихгүй
+            y, m, _ = r["date"].split(".")
+            await db(client.sheets.haalt_month, r["branch"], f"{y}-{int(m):02d}")
+        else:
+            await send_tulgalt(r["branch"], r["shift"], r, interaction.user)
+    except Exception as e:
+        print("tulgalt error:", e)
+
+
+def _fresh(stamp: str) -> bool:
+    """Анхны хаалт 3 цагийн дотор уу (vtms.WINDOW_HOURS-аас бага — ээлж нь олдоно)."""
+    return bool(stamp) and datetime.now() - datetime.strptime(stamp, "%Y-%m-%d %H:%M") < timedelta(hours=3)
 
 
 TOOLLOGO_CHANNEL_ID = _int_env("TOOLLOGO_CHANNEL_ID")   # тооллого зөвхөн энэ сувагт (хоосон бол салбарын сувагт)
