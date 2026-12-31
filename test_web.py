@@ -199,7 +199,7 @@ async def multi_user():
         A = {"Cookie": "s=" + web.sign_session("a@x.mn")}
         B = {"Cookie": "s=" + web.sign_session("b@x.mn")}
         assert (await c.get("/api/tasks", headers={"Cookie": "s=" + web.sign_session("a@x.mn", -1)})).status == 401
-        assert (await c.get("/api/tasks", headers={"Cookie": "s=" + web.sign_session("a@x.mn")[:-1] + "0"})).status == 401
+        assert (await c.get("/api/tasks", headers={"Cookie": "s=" + web.sign_session("a@x.mn")[:-1] + "x"})).status == 401
         me = await (await c.get("/api/me", headers=A)).json()
         assert me["name"] == "Ану" and me["admin"] and me["login"]
 
