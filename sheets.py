@@ -865,7 +865,7 @@ class SheetsClient:
             hours = p["night"] if shift == "Орой" else p["day"]
             self._append_row(tab, [today, p["name"], b, shift, _fmt(hours), _fmt(p["rate"]), by],
                              IRTS_SHEET_ID)
-            added.append(f"{p['name']} ({shift}, {_fmt(hours)}ц)")
+            added.append((p.get("role", ""), f"{p['name']} ({shift}, {_fmt(hours)}ц)"))
         return {"added": added, "skipped": skipped}
 
     def irts_done(self, date: str, shift: str) -> set:
