@@ -342,6 +342,21 @@ def round_hours(h: float) -> int:
 assert round_hours(12.05) == 12 and round_hours(12.6) == 13 and round_hours(12.59) == 12
 
 
+def parse_hours(raw: str) -> float | None:
+    """"12", "7,5", "9-21", "09:30-21:00", "21-9" (шөнө дамжсан) → цаг; буруу эсвэл 0.5–24-өөс гадуур → None."""
+    raw = re.sub(r"(ц|цаг|ts|tsag|h)$", "", raw.strip().lower()).strip()
+    if m := re.fullmatch(r"(\d{1,2})(?::(\d{2}))?\s*[-–—]\s*(\d{1,2})(?::(\d{2}))?", raw):
+        a, am, b, bm = (int(x or 0) for x in m.groups())
+        if max(a, b) > 24 or max(am, bm) > 59:
+            return None
+        h = round(((b * 60 + bm) - (a * 60 + am)) % 1440 / 60, 2)
+    elif re.fullmatch(r"\d{1,2}([.,]\d{1,2})?", raw):
+        h = float(raw.replace(",", "."))
+    else:
+        return None
+    return h if 0.5 <= h <= 24 else None
+
+
 class SheetsClient:
     def __init__(self):
         creds = self._load_credentials()
@@ -855,24 +870,32 @@ class SheetsClient:
 
     def irts_add(self, branch: str, picks: list, by: str) -> dict:
         """picks = [(staff dict, "Өдөр"|"Орой")]. Өнөөдөр давхар бүртгэхгүй.
+        staff dict-д "custom": (цаг, бичсэн текст) байвал тогтмол цагийн оронд; аль хэдийн бүртгэсэн бол цагийг нь засна.
         Шөнө 00-07 цагт бүртгэсэн Орой = өмнөх өдрийн орой (v3.slot-той адил → v3 бодит цаг зөв мөрийг сольно)."""
         now = datetime.strptime(_now()[:16], "%Y-%m-%d %H:%M")
-        tabs, added, skipped = {}, [], []
+        tabs, added, changed, skipped = {}, [], [], []
         for p, shift in picks:
             today = (now - timedelta(days=1) if shift == "Орой" and now.hour < 7 else now).strftime("%Y-%m-%d")
             if today[:7] not in tabs:
                 t = self._month_tab(IRTS_TAB, IRTS_HEADERS, IRTS_SHEET_ID, today[:7])
-                tabs[today[:7]] = (t, {(_safe(r, 0), _safe(r, 1), _safe(r, 2).lower(), _safe(r, 3))
-                                       for r in self._get_rows(t, IRTS_SHEET_ID)[1:]})
+                tabs[today[:7]] = (t, {(_safe(r, 0), _safe(r, 1), _safe(r, 2).lower(), _safe(r, 3)): (n, r)
+                                       for n, r in enumerate(self._get_rows(t, IRTS_SHEET_ID)[1:], start=2)})
             tab, seen = tabs[today[:7]]
             b = p.get("branch") or branch   # ажилтны өөрийн салбараар (4-ps сувгаас 4-муисын үйлчлэгч)
-            if (today, p["name"], b.lower(), shift) in seen:
+            fixed = p["night"] if shift == "Орой" else p["day"]
+            hours, raw = p.get("custom") or (fixed, "")
+            note = f"өөр цаг: {raw} (тогтмол {_fmt(fixed)}ц)" if raw else ""
+            n, r = seen.get((today, p["name"], b.lower(), shift), (0, []))
+            if n and raw and _num(_safe(r, 4)) != hours and not _safe(r, 7).startswith("v3:"):   # v3 = бодит цаг, хөндөхгүй
+                for col, val in (("E", _fmt(hours)), ("G", by), ("H", note)):
+                    self._update_cell(tab, n, col, val, IRTS_SHEET_ID)
+                changed.append(f"{p['name']} ({shift}, {_safe(r, 4)}ц → {_fmt(hours)}ц)"); continue
+            if n:
                 skipped.append(p["name"]); continue
-            hours = p["night"] if shift == "Орой" else p["day"]
-            self._append_row(tab, [today, p["name"], b, shift, _fmt(hours), _fmt(p["rate"]), by],
+            self._append_row(tab, [today, p["name"], b, shift, _fmt(hours), _fmt(p["rate"]), by] + ([note] if note else []),
                              IRTS_SHEET_ID)
-            added.append((p.get("role", ""), f"{p['name']} ({shift}, {_fmt(hours)}ц)"))
-        return {"added": added, "skipped": skipped}
+            added.append((p.get("role", ""), f"{p['name']} ({shift}, {_fmt(hours)}ц)" + (f" 🕒 {raw}" if raw and raw != _fmt(hours) else " 🕒" if raw else "")))
+        return {"added": added, "changed": changed, "skipped": skipped}
 
     def irts_done(self, date: str, shift: str) -> set:
         """Тэр өдөр тэр ээлжид Ирц бүртгэгдсэн салбарууд."""
