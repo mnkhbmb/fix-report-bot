@@ -234,3 +234,26 @@ print("ok v3 flags")
 assert v3.haalt_key("2026-12-26", "Орой") == ("Орой", "2026.12.26") and v3.haalt_key("2026-12-31", "Орой") == ("Орой", "2026.12.31")
 assert v3.haalt_key("2026-12-26", "Өдөр") == ("Өглөө", "2026.12.26")
 print("ok haalt_key")
+# Орлогын мессежүүд нэг загвартай, дүн нь нийлдэг (2027-01-01-ний 3-peace-ийн бодит ээлж)
+sx = {"id": "6b37", "branch": "3-peace", "admin": "munkhbold", "active": False, "start": DT(2027, 1, 1, 11, 3), "end": DT(2027, 1, 1, 18, 48),
+      "date": "2027-01-01", "shift": "Өдөр", "hours": 7.75, "qr": 60877, "pos": 0, "top_qr": 0, "top_pos": 26000, "buffet": 0, "buffet_qpay": 0,
+      "member": 75752, "manual": 103560, "cash": 12000, "g41": 1, "g41_sum": 12000, "money": 202437, "till": 115560,
+      "direct": {"qr": 60877, "pos": 0, "tqr": 0, "tpos": 26000, "member": 75752}}
+hx = {"date": "2027.1.1", "worker": "Мөнхболд", "cash": 62500, "kart": 50000, "qpay": 0, "zardal": 0}
+rx = {"total": 1790400, "expense": 40000, "startedAt": "2026-12-31 09:00:00", "createdAt": "2027-01-01 08:55:00", "admin_cash": 62500, "admin_qpay": 0,
+      "admin_card": 1687900, "deposits": {"cash": 20000, "qpay": 30000}}
+e1, e2 = B.v3_shift_embed(sx, "📋 Ирц: Мөнхболд 7ц 45м → 8ц"), B.v3_haalt_embed("3-peace", "Өглөө", hx, sx, "Бүртгэсэн: lof3")
+e3 = B.tulgalt_embed("5-paradise", "Орой", {**hx, "kart": 1687900}, rx, 4, "Бүртгэсэн: lof5")
+e4 = B.daily_embed([{"name": "4-муис", "total": 0, "expense": 0, "shifts": 0}, {"name": "5-paradise", "total": 1790400, "expense": 0, "shifts": 1}],
+                   DT(2026, 12, 31, 9), DT(2027, 1, 1, 9))
+assert e1.title == "🌅 3-peace · 01/01 Өдөр · munkhbold — ээлж хаагдлаа" and e2.title == "🌅 3-peace · 01/01 Өдөр · Мөнхболд — хаалтын тулгалт"
+assert e1.footer.text == "v3:6b37"   # давхардлаас хамгаалах тэмдэг
+for e in (e1, e2): assert all(x in e.description for x in ("Шууд дансанд орсон — `86,877₮`", "`115,560₮`", "Нийт орлого — `202,437₮`"))
+assert "⚠ 3,060₮ дутуу" in e2.description and e2.color.value == 0xE74C3C and len(e2.description) < 1024   # field-д ч багтана
+assert "✅ Таарсан" in e3.description and "🕘 12/31 09:00 → 01/01 08:55" in e3.description and "— `1,750,400₮`" in e3.description and "Нийт орлого — `1,790,400₮`" in e3.description
+assert "⚠ ээлж хаагаагүй" in e4.description and "Нийт орлого — `1,790,400₮`" in e4.description
+assert all(B.LINE in e.description and "🕘" in e.description for e in (e1, e2, e3, e4))
+b = B.v3_shift_embed({**sx, "buffet": 9000, "buffet_qpay": 4000, "money": 211437, "till": 120560}, "").description
+assert "Шууд дансанд орсон — `90,877₮`" in b and "Буфет, QR-аар — `4,000₮`" in b and "Буфет, бэлэн ба карт — `5,000₮`" in b
+assert "сүүлийн 4 цагт" in B.tulgalt_embed("4-муис", "Орой", hx, None, 4, "f").description
+print("ok money messages")

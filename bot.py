@@ -629,29 +629,48 @@ TULGALT_CHANNEL_ID = _int_env("TULGALT_CHANNEL_ID")   # удирдлагын с�
 TULGALT_TOLERANCE = 1000   # ₮ — үүнээс бага зөрүүг таарсан гэж үзнэ
 
 
+# Удирдлагын орлогын мессежүүдийн нэг загвар: гарчиг → 🕘 цаг → "Нэр — `дүн₮`" хэсгүүд → 💰 Нийт орлого; хэсэг бүрийн дунд LINE
+LINE = "━━━━━━━━━━━━━━━━━"
+
+
+def _won(name: str, n: int, note: str = "") -> str:
+    return f"{name} — `{n:,}₮`" + (f" · {note}" if note else "")
+
+
+def _money_title(kind: str, branch: str, date: str, shift: str, who: str) -> str:
+    """date: '2027.1.1' эсвэл '2027-01-01'. Haalt-ын "Өглөө" = v3-ийн "Өдөр" → нэг нэрээр."""
+    _, m, d = date.replace("-", ".").split(".")
+    return f"{SHIFT_EMOJI.get(shift, '🌅')} {branch} · {int(m):02d}/{int(d):02d} {'Өдөр' if shift == 'Өглөө' else shift} · {who} — {kind}"
+
+
+def _tul_text(got: int, want: int) -> str:
+    d = got - want
+    return "✅ Таарсан" if abs(d) < TULGALT_TOLERANCE else (f"⬆ {d:,}₮ илүү" if d > 0 else f"⚠ {-d:,}₮ дутуу")
+
+
 def tulgalt_embed(branch: str, shift: str, h: dict, r, hours: int, footer: str):
-    haalt_total = h["cash"] + h["kart"] + h["qpay"]
-    title = f"{SHIFT_EMOJI.get(shift, '🕘')} {h['date']} — {shift} · {branch} · {h['worker']}"
-    lines = [f"**Haalt (Discord)** — Бэлэн `{h['cash']:,}` · Карт `{h['kart']:,}` · QPay `{h['qpay']:,}`"
-             f" = `{haalt_total:,}₮` · Зардал `{h['zardal']:,}₮`"]
+    """Хуучин VTMS ↔ haalt."""
+    got = h["cash"] + h["kart"] + h["qpay"]
+    admin = [f"**👤 {_won('Админ тушаасан', got)}**",
+             f"Бэлэн `{h['cash']:,}` · Карт `{h['kart']:,}` · QPay `{h['qpay']:,}` · Зардал `{h['zardal']:,}` (тусдаа)"]
     if r is None:
         color = 0xE67E22
-        lines.append(f"⚠ VTMS-д сүүлийн {hours} цагт ээлж хаагдаагүй — админ VTMS дээр ээлж солиогүй байж магадгүй")
+        lines = [f"⚠ VTMS-д сүүлийн {hours} цагт ээлж хаагдаагүй — админ VTMS дээр ээлж солиогүй байж магадгүй", LINE, *admin]
     else:
         net = r["total"] - r["expense"]   # haalt-ын бэлэн/карт нь зарлага хассаны дараах мөнгө
-        diff = haalt_total - net
-        ok = abs(diff) < TULGALT_TOLERANCE
-        color = 0x2ECC71 if ok else 0xE74C3C
-        lines.append(f"**VTMS систем** — `{r['total']:,}₮` − Зарлага `{r['expense']:,}₮` = **`{net:,}₮`**  ({r['startedAt']} → {r['createdAt']})")
+        color = 0x2ECC71 if abs(got - net) < TULGALT_TOLERANCE else 0xE74C3C
+        lines = ["🕘 " + " → ".join(x[5:16].replace("-", "/") for x in (r["startedAt"], r["createdAt"])), LINE,
+                 f"**🖥 {_won('Тушаах ёстой (VTMS)', net)}**",
+                 f"Орлого `{r['total']:,}` − зарлага `{r['expense']:,}`", LINE, *admin,
+                 f"VTMS-д бөглөсөн: Бэлэн `{r['admin_cash']:,}` · Карт `{r['admin_card']:,}` · QPay `{r['admin_qpay']:,}`"]
         d = r.get("deposits") or {}
         if d:
             names = {"qpay": "QPay", "transfer": "Шилжүүлэг", "card": "Карт", "cash": "Бэлэн"}
-            parts = [f"{names.get(k, k)} `{v:,}`" for k, v in sorted(d.items(), key=lambda kv: kv[0] != "qpay")]
-            lines.append(f"**Цэнэглэлт** — " + " · ".join(parts) + f" = `{sum(d.values()):,}₮`")
-        lines.append(f"**VTMS-д бөглөсөн** — Бэлэн `{r['admin_cash']:,}` · QPay `{r['admin_qpay']:,}` · Карт `{r['admin_card']:,}`")
-        lines.append("━━━━━━━━━━━━━━━━━")
-        lines.append(f"**Зөрүү (Haalt − VTMS)** — `{diff:+,}₮` {'✅' if ok else '❗'}")
-    embed = discord.Embed(title=title, description="\n".join(lines), color=color)
+            lines += [LINE, f"**💳 {_won('Гишүүд данс цэнэглэсэн', sum(d.values()))}**",
+                      " · ".join(f"{names.get(k, k)} `{v:,}`" for k, v in sorted(d.items(), key=lambda kv: kv[0] != "qpay"))]
+        lines += [LINE, f"**Тулгалт: {_tul_text(got, net)}**", f"**💰 {_won('Нийт орлого', r['total'])}**"]
+    embed = discord.Embed(title=_money_title("хаалтын тулгалт", branch, h["date"], shift, h["worker"]),
+                          description="\n".join(lines), color=color)
     embed.set_footer(text=footer)
     return embed
 
@@ -672,16 +691,13 @@ async def send_tulgalt(branch: str, shift: str, h: dict, user):
         return print("tulgalt: TULGALT_CHANNEL_ID хоосон эсвэл суваг олдсонгүй")
     if branch.lower() not in vtms.BRANCH_MAP:
         if s:   # хуучин VTMS-гүй, зөвхөн v3-тай салбар
-            embed = discord.Embed(title=f"{SHIFT_EMOJI.get(shift, '🕘')} {h['date']} — {shift} · {branch} · {h['worker']}",
-                                  color=0x3498DB)
-            embed.add_field(name="v3 ↔ haalt", value=v3_haalt_text(h, s), inline=False)
-            return await channel.send(embed=embed)
+            return await channel.send(embed=v3_haalt_embed(branch, shift, h, s, f"Бүртгэсэн: {user}"))
         if branch.lower() != "түмэн":   # ponytail: VTMS-гүй салбар; өөр нэмэгдвэл энд
             await channel.send(f"⚠ `{branch}` суваг HAALT_BRANCH_MAP-д алга (байгаа: {', '.join(vtms.BRANCH_MAP) or 'хоосон'}) — тулгалт алгаслаа")
         return
     embed = tulgalt_embed(branch, shift, h, r, vtms.WINDOW_HOURS, f"Бүртгэсэн: {user}")
     if s:
-        embed.add_field(name="v3 ↔ haalt", value=v3_haalt_text(h, s), inline=False)
+        embed.add_field(name="Шинэ систем (v3)", value=v3_haalt_text(h, s), inline=False)
     await channel.send(embed=embed)
 
 
@@ -691,34 +707,57 @@ def _hm(hours: float) -> str:
     return f"{m // 60}ц {m % 60:02d}м"
 
 
-def _tul_text(got: int, want: int) -> str:
-    d = got - want
-    return "✅ Таарсан" if abs(d) < TULGALT_TOLERANCE else (f"⬆ {d:,}₮ илүү" if d > 0 else f"⚠ {-d:,}₮ дутуу")
+def _v3_time(s: dict) -> str:
+    return (f"🕘 {s['start']:%m/%d %H:%M} → " + ("одоо (⚠ ээлж хаагаагүй)" if s["active"] else f"{s['end']:%m/%d %H:%M}")
+            + f" · **{_hm(s['hours'])}**" + (" ⚠ хэт урт" if s["hours"] > v3.MAX_HOURS else ""))
+
+
+def _v3_got(h: dict) -> int:
+    return h["cash"] + h["kart"] + h["qpay"] + h["zardal"]
 
 
 def v3_haalt_text(h: dict, s: dict) -> str:
-    """① админаар (v3 админ өгсөн цаг ↔ haalt) тулгана, ② админгүй орлого (kiosk QR, POS, цэнэглэлт) зүгээр харуулна."""
-    got, direct = h["cash"] + h["kart"] + h["qpay"] + h["zardal"], sum(v for k, v in s["direct"].items() if k != "member")
-    return (f"{s['admin']} · {s['start']:%m/%d %H:%M} → " + ("одоо (⚠ ээлж хаагаагүй)" if s["active"] else f"{s['end']:%m/%d %H:%M}")
-            + f"\n**① Админаар:** v3 `{s['till']:,}₮` ↔ haalt `{got:,}₮` (бэлэн+карт+QPay+зардал) — **{_tul_text(got, s['till'])}**"
-            + f"\n**② Админгүй орлого** (kiosk QR + POS + цэнэглэлт) — `{direct:,}₮`"
-            + f"\n**③ Нийт орлого** — `{s['till'] + direct:,}₮`")
+    """Админаар дамжсаныг (v3 ↔ haalt) тулгана; шууд дансанд орсныг (kiosk QR, POS, цэнэглэлт) зүгээр харуулна."""
+    got, direct = _v3_got(h), sum(v for k, v in s["direct"].items() if k != "member")
+    return "\n".join([
+        _v3_time(s), LINE,
+        f"**🖥 {_won('Админ авсан байх ёстой (систем)', s['till'])}**",
+        f"**👤 {_won('Админ тушаасан', got)}**",
+        f"Бэлэн `{h['cash']:,}` · Карт `{h['kart']:,}` · QPay `{h['qpay']:,}` · Зардал `{h['zardal']:,}`", LINE,
+        f"**🏦 {_won('Шууд дансанд орсон', direct)}**",
+        "Kiosk-ын QR, карт (админаар дамжаагүй)",
+        LINE, f"**Тулгалт: {_tul_text(got, s['till'])}**", f"**💰 {_won('Нийт орлого', s['till'] + direct)}**"])
+
+
+def v3_haalt_embed(branch: str, shift: str, h: dict, s: dict, footer: str) -> discord.Embed:
+    embed = discord.Embed(title=_money_title("хаалтын тулгалт", branch, h["date"], shift, h["worker"]), description=v3_haalt_text(h, s),
+                          color=0x2ECC71 if abs(_v3_got(h) - s["till"]) < TULGALT_TOLERANCE else 0xE74C3C)
+    embed.set_footer(text=footer)
+    return embed
 
 
 def v3_shift_embed(s: dict, irts: str) -> discord.Embed:
-    long = s["hours"] > v3.MAX_HOURS
-    lines = [f"🕘 {s['start']:%m/%d %H:%M} → {s['end']:%m/%d %H:%M} · **{_hm(s['hours'])}**" + (" ⚠ хэт урт" if long else ""),
-             f"QR `{s['qr']:,}` · POS `{s['pos']:,}`",
-             f"Цэнэглэлт: QR `{s['top_qr']:,}` · POS `{s['top_pos']:,}`"]
-    lines.append(f"Бэлэн/карт (админ өгсөн цаг) `{s['manual']:,}`")
+    lines = [_v3_time(s), LINE,
+             f"**🏦 {_won('Шууд дансанд орсон', s['money'] - s['till'])}**",
+             _won("Kiosk дээр QR-аар цаг авсан", s["qr"]),
+             _won("Kiosk дээр картаар цаг авсан", s["pos"]),
+             _won("Гишүүн QR-аар данс цэнэглэсэн", s["top_qr"]),
+             _won("Гишүүн картаар данс цэнэглэсэн", s["top_pos"])]
+    if s["buffet_qpay"]:
+        lines.append(_won("Буфет, QR-аар", s["buffet_qpay"]))
+    lines += [LINE, f"**👤 {_won('Админ гараараа авсан', s['till'])}**",
+              _won("Админ цаг нээж өгсөн (бэлэн, карт)", s["manual"])]
+    if s["cash"]:
+        lines.append(_won("4+1 багц, бэлнээр", s["cash"]))
+    if s["buffet"] - s["buffet_qpay"]:
+        lines.append(_won("Буфет, бэлэн ба карт", s["buffet"] - s["buffet_qpay"]))
+    lines += [LINE, f"**💰 {_won('Нийт орлого', s['money'])}**", LINE,
+              "ℹ " + _won("Гишүүд данснаасаа тоглосон", s["member"], "цэнэглэхдээ төлсөн тул нийтэд нэмээгүй")]
     if s["g41"]:
-        lines.append(f"4+1 багц: {s['g41']} удаа · `{s['g41_sum']:,}` авсан (бэлнээр `{s['cash']:,}`) · бонус PC {s['g41']} (үнэгүй)")
-    if s["buffet"]:
-        lines.append(f"Буфет `{s['buffet']:,}`")
-    lines += [f"**💰 Нийт орсон — `{s['money']:,}₮`**",
-              f"Гишүүний данснаас `{s['member']:,}₮` (нийтэд ороогүй)", irts]
-    embed = discord.Embed(title=f"{'🌅' if s['shift'] == 'Өдөр' else '🌙'} {s['branch']} — {s['shift']} ээлж хаагдлаа · {s['admin']}",
-                          description="\n".join(lines), color=0xE67E22 if long else 0x2ECC71)
+        lines.append("ℹ " + _won(f"4+1 багц {s['g41']} удаа", s["g41_sum"], f"дээрх дүнд орсон, {s['g41']} PC үнэгүй"))
+    lines.append(irts)
+    embed = discord.Embed(title=_money_title("ээлж хаагдлаа", s["branch"], s["date"], s["shift"], s["admin"]),
+                          description="\n".join(lines), color=0xE67E22 if s["hours"] > v3.MAX_HOURS else 0x2ECC71)
     embed.set_footer(text=f"v3:{s['id']}")   # restart хийхэд аль ээлжийг мэдээлснээ эндээс уншина
     return embed
 
@@ -777,16 +816,17 @@ async def daily_report():
     rows = await asyncio.to_thread(vtms.daily_totals, since.strftime(f), until.strftime(f))
     if rows is None:
         return await channel.send("⚠ 09:00 тайлан: VTMS-ээс уншиж чадсангүй (Console-ийг харна уу)")
-    lines, tot = [], {"total": 0, "expense": 0}
+    await channel.send(embed=daily_embed(rows, since, until))
+
+
+def daily_embed(rows: list, since: datetime, until: datetime) -> discord.Embed:
+    lines = [f"🕘 {since:%m/%d %H:%M} → {until:%m/%d %H:%M}", LINE]
     for r in rows:
-        tot["total"] += r["total"]; tot["expense"] += r["expense"]
-        lines.append(f"**{r['name']}** — `{r['total']:,}₮` · зарлага `{r['expense']:,}₮` · {r['shifts']} ээлж"
-                     + ("" if r["shifts"] else " ⚠"))
-    lines.append("━━━━━━━━━━━━━━━━━")
-    lines.append(f"**Нийт** — `{tot['total']:,}₮` · зарлага `{tot['expense']:,}₮`")
-    embed = discord.Embed(title=f"📊 VTMS системийн орлого — {since:%m/%d %H:%M} → {until:%m/%d %H:%M}",
-                          description="\n".join(lines), color=0x3498DB)
-    await channel.send(embed=embed)
+        lines.append(_won(f"**{r['name']}**", r["total"], f"{r['shifts']} ээлж" if r["shifts"] else "⚠ ээлж хаагаагүй")
+                     + (f" · зарлага `{r['expense']:,}₮`" if r["expense"] else ""))
+    lines += [LINE, f"**💰 {_won('Нийт орлого', sum(r['total'] for r in rows))}**",
+              _won("Үүнээс зарлага", sum(r["expense"] for r in rows))]
+    return discord.Embed(title=f"📊 VTMS салбарууд · {since:%m/%d} — өдрийн орлого", description="\n".join(lines), color=0x3498DB)
 
 
 async def _salbar_ac(interaction: discord.Interaction, current: str):
