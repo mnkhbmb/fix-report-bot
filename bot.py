@@ -792,7 +792,7 @@ async def v3_shift_watch():
             _v3_seen = {e.footer.text[3:] async for m in channel.history(after=after, limit=None)
                         if m.author == client.user for e in m.embeds if (e.footer.text or "").startswith("v3:")}
         for s in await asyncio.to_thread(v3.ended_shifts, _v3_seen):
-            if s["hours"] * 60 >= 5 or s["money"] or s["member"]:   # санамсаргүй давхар дарсан хоосон ээлжийг алгасна
+            if v3.is_real(s):
                 await channel.send(embed=v3_shift_embed(s, await v3_irts(s)))
             _v3_seen.add(s["id"])   # илгээсний дараа л; алдаа гарвал дараагийн минутад дахина
     except Exception as e:   # loop зогсохгүй
@@ -802,31 +802,36 @@ async def v3_shift_watch():
 UB = timezone(timedelta(hours=8))
 
 
-@tasks.loop(time=dtime(9, 0, tzinfo=UB))
+DAILY_AT = dtime(10, 30, tzinfo=UB)   # зарим салбар шөнийн ээлжээ 09:00-өөс хойш хаадаг
+
+
+@tasks.loop(time=DAILY_AT)
 async def daily_report():
-    """Өдөр бүр 09:00: өчигдрийн 09:00 → өнөөдрийн 09:00 хооронд VTMS-ийн системийн орлого (салбар бүрээр)."""
+    """Өдөр бүр DAILY_AT: өчигдрийн мөн цагаас хойш ХААГДСАН ээлжүүдийн орлого, салбар бүрээр (VTMS + v3)."""
     await client.wait_until_ready()
     channel = client.get_channel(TULGALT_CHANNEL_ID) if TULGALT_CHANNEL_ID else None
     if channel is None:
         return
-    now = datetime.now(UB).replace(tzinfo=None)
-    until = now.replace(hour=9, minute=0, second=0, microsecond=0)
+    until = datetime.now(UB).replace(tzinfo=None, hour=DAILY_AT.hour, minute=DAILY_AT.minute, second=0, microsecond=0)
     since = until - timedelta(days=1)
     f = "%Y-%m-%d %H:%M:%S"
-    rows = await asyncio.to_thread(vtms.daily_totals, since.strftime(f), until.strftime(f))
-    if rows is None:
-        return await channel.send("⚠ 09:00 тайлан: VTMS-ээс уншиж чадсангүй (Console-ийг харна уу)")
-    await channel.send(embed=daily_embed(rows, since, until))
+    old, new = await asyncio.gather(asyncio.to_thread(vtms.daily_totals, since.strftime(f), until.strftime(f)),
+                                    asyncio.to_thread(v3.daily_totals, since, until))
+    failed = [n for n, r in (("хуучин VTMS", old), ("v3", new)) if r is None]
+    await channel.send(embed=daily_embed((old or []) + (new or []), since, until, failed))
 
 
-def daily_embed(rows: list, since: datetime, until: datetime) -> discord.Embed:
+def daily_embed(rows: list, since: datetime, until: datetime, failed: list = ()) -> discord.Embed:
     lines = [f"🕘 {since:%m/%d %H:%M} → {until:%m/%d %H:%M}", LINE]
     for r in rows:
         lines.append(_won(f"**{r['name']}**", r["total"], f"{r['shifts']} ээлж" if r["shifts"] else "⚠ ээлж хаагаагүй")
                      + (f" · зарлага `{r['expense']:,}₮`" if r["expense"] else ""))
     lines += [LINE, f"**💰 {_won('Нийт орлого', sum(r['total'] for r in rows))}**",
               _won("Үүнээс зарлага", sum(r["expense"] for r in rows))]
-    return discord.Embed(title=f"📊 VTMS салбарууд · {since:%m/%d} — өдрийн орлого", description="\n".join(lines), color=0x3498DB)
+    if failed:
+        lines += [LINE, f"⚠ {', '.join(failed)}-ээс уншиж чадсангүй — нийт дүн дутуу"]
+    return discord.Embed(title=f"📊 Салбарууд · {since:%m/%d} — өдрийн орлого", description="\n".join(lines),
+                         color=0xE67E22 if failed else 0x3498DB)
 
 
 async def _salbar_ac(interaction: discord.Interaction, current: str):

@@ -197,6 +197,28 @@ def ended_since(branch: str, since: datetime) -> list[dict]:
     return [summarize(db, s, branch.lower()) for s in db.shifts.find(q).sort("startedAt", 1)]
 
 
+def is_real(s: dict) -> bool:
+    """Санамсаргүй давхар дарсан хоосон ээлж биш."""
+    return bool(s["hours"] * 60 >= 5 or s["money"] or s["member"])
+
+
+def daily_totals(since: datetime, until: datetime):
+    """Өглөөний тайлан: [since, until) (UB) хооронд хаагдсан ээлжүүд, vtms.daily_totals-тай ижил хэлбэр. Тохиргоогүй → [], алдаа → None."""
+    if not enabled():
+        return []
+    try:
+        db, out = _db(), []
+        for name, bid in BRANCH_MAP.items():
+            q = {"branch": ObjectId(bid), "status": "ended",
+                 "endedAt": {"$gte": since - timedelta(hours=8), "$lt": until - timedelta(hours=8)}}
+            real = [x for x in (summarize(db, s, name) for s in db.shifts.find(q)) if is_real(x)]
+            out.append({"name": name, "shifts": len(real), "total": sum(x["money"] for x in real), "expense": 0})   # v3-д зарлага бүртгэдэггүй
+        return out
+    except Exception as e:
+        print("v3.daily_totals error:", e)
+        return None
+
+
 def haalt_key(date: str, shift: str) -> tuple[str, str]:
     """v3 ээлж (эхэлсэн өдөр, Өдөр|Орой) → haalt мөр (Өглөө|Орой, 'Y.M.D'): хоёул эхэлсэн өдрөөрөө (sheets.haalt_day)."""
     d = datetime.strptime(date, "%Y-%m-%d")

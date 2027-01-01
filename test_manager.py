@@ -256,4 +256,33 @@ assert all(B.LINE in e.description and "🕘" in e.description for e in (e1, e2,
 b = B.v3_shift_embed({**sx, "buffet": 9000, "buffet_qpay": 4000, "money": 211437, "till": 120560}, "").description
 assert "Шууд дансанд орсон — `90,877₮`" in b and "Буфет, QR-аар — `4,000₮`" in b and "Буфет, бэлэн ба карт — `5,000₮`" in b
 assert "сүүлийн 4 цагт" in B.tulgalt_embed("4-муис", "Орой", hx, None, 4, "f").description
+# Өглөөний тайлан 10:30: v3 салбарууд, 10:30-аас өмнө хаасан шөнийн ээлж өчигдрийнхөд; өдөр бүрийн цонх давхцахгүй
+assert (B.DAILY_AT.hour, B.DAILY_AT.minute) == (10, 30) and B.DAILY_AT.utcoffset() == TD(hours=8)
+ends = [DT(2027, 1, 1, 10, 29), DT(2026, 12, 31, 19), DT(2027, 1, 1, 10, 30), DT(2026, 12, 31, 10, 29), DT(2027, 1, 1, 10)]   # UB
+class _Shifts:
+    def find(s, q):
+        lo, hi = q["endedAt"]["$gte"], q["endedAt"]["$lt"]
+        return [{"e": e} for e in ends if lo <= e - TD(hours=8) < hi] if str(q["branch"]) == v3.BRANCH_MAP["3-peace"] else []
+_old = v3._db, v3.summarize, v3.enabled
+v3.enabled, v3._db = lambda: True, lambda: type("D", (), {"shifts": _Shifts()})()
+v3.summarize = lambda d, x, n: {"hours": 0 if x["e"].hour == 10 and x["e"].minute == 0 else 12, "money": 0 if x["e"].hour == 10 and x["e"].minute == 0 else 100000, "member": 0}
+day = v3.daily_totals(DT(2026, 12, 31, 10, 30), DT(2027, 1, 1, 10, 30))
+assert day == [{"name": "3-peace", "shifts": 2, "total": 200000, "expense": 0}, {"name": "9-суис", "shifts": 0, "total": 0, "expense": 0}], day
+def _boom(): raise OSError("x")
+v3._db = _boom; assert v3.daily_totals(DT(2026, 12, 31), DT(2027, 1, 1)) is None
+v3._db, v3.summarize, v3.enabled = _old
+sent_d = []
+B.TULGALT_CHANNEL_ID = 1
+async def _ready(): pass
+async def _send(**k): sent_d.append(k["embed"])
+B.client.wait_until_ready, B.client.get_channel = _ready, lambda i: type("C", (), {"send": staticmethod(_send)})()
+vo = [{"name": "5-paradise", "total": 1790400, "expense": 0, "shifts": 1}]
+B.vtms.daily_totals, v3.daily_totals = lambda a, b: vo, lambda a, b: [{"name": "3-peace", "total": 202437, "expense": 0, "shifts": 2}]
+asyncio.run(B.daily_report.coro())
+v3.daily_totals = lambda a, b: None; asyncio.run(B.daily_report.coro())
+assert "Нийт орлого — `1,992,837₮`" in sent_d[0].description and "3-peace" in sent_d[0].description and "10:30" in sent_d[0].description
+assert "⚠ v3-ээс уншиж чадсангүй" in sent_d[1].description and "1,790,400₮" in sent_d[1].description
+e4 = B.daily_embed([{"name": "4-муис", "total": 0, "expense": 0, "shifts": 0}, {"name": "4-ps", "total": 0, "expense": 0, "shifts": 0}] + vo
+                   + [{"name": "3-peace", "total": 402437, "expense": 0, "shifts": 2}, {"name": "9-суис", "total": 650000, "expense": 0, "shifts": 2}],
+                   DT(2026, 12, 31, 10, 30), DT(2027, 1, 1, 10, 30))
 print("ok money messages")
