@@ -16,7 +16,7 @@ import os
 import re
 import time
 from dotenv import load_dotenv
-from sheets import SheetsClient, db, AGU_CATS, round_hours
+from sheets import SheetsClient, db, AGU_CATS, parse_hours, round_hours
 import vision
 import asyncio
 import calendar
@@ -934,6 +934,20 @@ def irts_text(added: list) -> str:
                                        for role, lines in groups.items())
 
 
+class HoursModal(ui.Modal, title="🕒 Өөр цаг"):
+    """Сонгосон хүн бүр нэг мөр: "Нэр: 8" → өөрчилнө ("12" эсвэл "9-21")."""
+    def __init__(self, view):
+        super().__init__()
+        self.v = view
+        self.lines = ui.TextInput(label="Цагийг өөрчилнө: 12 эсвэл 9-21", style=discord.TextStyle.paragraph,
+                                  default="\n".join(f"{p['name']}: {view.hours_text(p)}" for p in view.picked), max_length=2000)
+        self.add_item(self.lines)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        bad = self.v.set_hours(self.lines.value)
+        await interaction.response.edit_message(content=self.v.text(bad), view=self.v)
+
+
 class IrtsView(ui.View):
     """Админ өнөөдөр ажилласан хүмүүсээ сонгоно; өдөр+орой хоёулаа гардаг хүнд ээлжийг асууна."""
     def __init__(self, branch: str, staff: list):
@@ -957,26 +971,64 @@ class IrtsView(ui.View):
             self.sh = sh
             self.add_item(sh)
 
+    def shift_of(self, p: dict) -> str:
+        # ponytail: нэг л ээлжтэй хүнд тэр ээлж нь; хоёулаа бол сонгосон ээлж
+        return self.shift if p["day"] and p["night"] else ("Өдөр" if p["day"] else "Орой")
+
+    def hours_text(self, p: dict) -> str:
+        return p["custom"][1] if p.get("custom") else f"{p['night'] if self.shift_of(p) == 'Орой' else p['day']:g}"
+
+    def set_hours(self, text: str) -> list[str]:
+        """Мөрүүдийг уншина; ойлгоогүй мөрүүдийг буцаана (тэр хүний цаг өөрчлөгдөхгүй)."""
+        left, bad = list(self.picked), []
+        for line in filter(None, (x.strip() for x in text.splitlines())):
+            name, _, raw = line.partition(":")
+            p = next((p for p in left if p["name"].lower() == name.strip().lower()), None)
+            h, raw = parse_hours(raw), raw.strip()
+            if not p or h is None:
+                bad.append(line); continue
+            left.remove(p)
+            fixed = p["night"] if self.shift_of(p) == "Орой" else p["day"]
+            p["custom"] = (h, raw) if raw != f"{fixed:g}" else None   # "9-17" = 8ц ч гэсэн бичсэнээр нь (буцааж засахад)
+        return bad
+
+    def text(self, bad: list = ()) -> str:
+        out = "**Сонгосон:**\n" + "\n".join(
+            f"• {p['name']} — {self.shift_of(p)}, " + (f"**{p['custom'][0]:g}ц** 🕒" if p.get("custom") else f"{self.hours_text(p)}ц")
+            for p in self.picked)
+        if bad:
+            out += "\n⚠ Ойлгосонгүй (цаг нь өөрчлөгдөөгүй): " + " · ".join(f"`{x[:60]}`" for x in bad[:5]) + "\nЖишээ: `Нэр: 12` эсвэл `Нэр: 9-21`"
+        return out + "\n\nЗөв бол **Бүртгэх** дарна уу."
+
     async def on_pick(self, interaction: discord.Interaction):
         self.picked = [self.staff[int(i)] for i in self.sel.values]
+        for p in self.staff:
+            if p not in self.picked:
+                p["custom"] = None
         await interaction.response.defer()
 
     async def on_shift(self, interaction: discord.Interaction):
         self.shift = self.sh.values[0]
         await interaction.response.defer()
 
+    @ui.button(label="Өөр цаг", emoji="🕒", style=discord.ButtonStyle.secondary, row=2)
+    async def custom(self, interaction: discord.Interaction, _):
+        if not self.picked:
+            return await interaction.response.send_message("Эхлээд хүмүүсээ сонгоно уу.", ephemeral=True)
+        await interaction.response.send_modal(HoursModal(self))
+
     @ui.button(label="Бүртгэх", emoji="✅", style=discord.ButtonStyle.success, row=2)
     async def save(self, interaction: discord.Interaction, _):
         if not self.picked:
             return await interaction.response.send_message("Эхлээд хүмүүсээ сонгоно уу.", ephemeral=True)
-        # ponytail: нэг л ээлжтэй хүнд тэр ээлж нь; хоёулаа бол сонгосон ээлж
-        picks = [(p, self.shift if p["day"] and p["night"] else ("Өдөр" if p["day"] else "Орой"))
-                 for p in self.picked]
+        picks = [(p, self.shift_of(p)) for p in self.picked]
         await interaction.response.edit_message(content="⏳ Бүртгэж байна…", view=None)
         r = await db(client.sheets.irts_add, self.branch, picks, interaction.user.display_name)
         msg = f"📋 **Ирц — {self.branch}** · {interaction.user.display_name}"
         if r["added"]:
             msg += "\n" + irts_text(r["added"])
+        if r["changed"]:
+            msg += "\n🕒 Цаг засагдсан:\n" + "\n".join(f"• {x}" for x in r["changed"])
         if r["skipped"]:
             msg += "\nℹ Өнөөдөр аль хэдийн бүртгэгдсэн:\n" + "\n".join(f"• {x}" for x in r["skipped"])
         await interaction.followup.send(msg)
@@ -1015,7 +1067,7 @@ async def irts_cmd(interaction: discord.Interaction):
     if not staff:
         return await interaction.followup.send(
             f"❌ `{branch}` салбарт ажилтан алга. Ирц Sheet-ийн `Ажилчид` табд нэмнэ үү.", ephemeral=True)
-    await interaction.followup.send("Өнөөдөр ажилласан хүмүүсээ сонгоод **Бүртгэх** дарна уу:",
+    await interaction.followup.send("Өнөөдөр ажилласан хүмүүсээ сонгоод **Бүртгэх** дарна уу. Тогтмол цагаасаа өөр ажилласан бол эхлээд **🕒 Өөр цаг**:",
                                     view=IrtsView(branch, staff), ephemeral=True)
 
 
