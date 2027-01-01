@@ -75,7 +75,7 @@ def find_report(channel_name: str, now: datetime = None, hours: int = WINDOW_HOU
 
 
 def daily_totals(since: str, until: str):
-    """09:00 тайлан: салбар бүрийн [since, until) хооронд хаагдсан ээлжүүдийн нийлбэр. Алдаа → None."""
+    """Өглөөний тайлан: салбар бүрийн [since, until) хооронд хаагдсан ээлжүүдийн нийлбэр. Алдаа → None."""
     if not BRANCH_MAP or not os.environ.get("MONGODB_URI"):
         return None
     out = []
