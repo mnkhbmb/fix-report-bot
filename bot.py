@@ -100,6 +100,7 @@ class RepairBot(discord.Client):
         daily_report.start()
         tootsoo_auto.start()
         irts_remind.start()
+        claude_log.start()
         if v3.enabled() and TULGALT_CHANNEL_ID:
             v3_shift_watch.start()
 
@@ -1081,6 +1082,16 @@ class IrtsView(ui.View):
 
 # Нэг байранд байдаг салбарууд: суваг → [(нөгөө салбар, үүрэг)]
 IRTS_SHARED = {"4-ps": [("4-муис", "Үйлчлэгч")]}
+
+
+@tasks.loop(time=dtime(23, 15, tzinfo=UB))   # ponytail: Claude-ын sheet ~23:00-д бөглөгдөнө
+async def claude_log():
+    """"Claude ajliin tailan" sheet-ийн өнөөдрийн мөрүүд → Тайлан (давхардуулахгүй)."""
+    try:
+        n = await db(client.sheets.import_claude_log, datetime.now(UB).strftime("%Y-%m-%d"))
+        print(f"claude_log: {n} мөр нэмсэн")
+    except Exception as e:
+        print("claude_log error:", e)
 
 
 @tasks.loop(time=[dtime(11, 0, tzinfo=UB), dtime(21, 0, tzinfo=UB)])

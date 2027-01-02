@@ -286,3 +286,13 @@ e4 = B.daily_embed([{"name": "4-муис", "total": 0, "expense": 0, "shifts": 0
                    + [{"name": "3-peace", "total": 402437, "expense": 0, "shifts": 2}, {"name": "9-суис", "total": 650000, "expense": 0, "shifts": 2}],
                    DT(2026, 12, 31, 10, 30), DT(2027, 1, 1, 10, 30))
 print("ok money messages")
+# Claude ажлын тайлан → Тайлан таб: зөвхөн тухайн өдөр, давхардахгүй, хоосон бол юу ч нэмэхгүй
+sh.CLAUDE_LOG_SHEET_ID = "c"
+s.data["Sheet1"] = [["Огноо", "Төсөл", "Хийсэн ажил", "Үр дүн", "Эх сурвалж"],
+                    ["2027-01-02", "Lof", "Bot засвар", "push хийсэн", "claude"],
+                    ["2027-01-02", "Viot", "Landing", "", ""], ["2027-01-01", "Lof", "Хуучин", "", ""]]
+s._ensure_tab(sh.TAB_LOG, sh.LOG_HEADERS)
+assert s.import_claude_log("2027-01-02") == 2 and s.import_claude_log("2027-01-02") == 0
+assert [r[2:4] for r in s.data[sh.TAB_LOG][1:]] == [["Lof: Bot засвар — push хийсэн", "Lof"], ["Viot: Landing", "Viot"]]
+assert s.import_claude_log("2027-01-03") == 0
+print("ok claude_log")

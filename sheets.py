@@ -68,6 +68,7 @@ TAGS = [t.strip() for t in os.environ.get("LOG_TAGS", "Lof,Viot").split(",") if 
 def auto_tag(text: str) -> str:
     low = text.lower()
     return next((t for t in TAGS if t.lower() in low), "")
+CLAUDE_LOG_SHEET_ID = os.environ.get("CLAUDE_LOG_SHEET_ID", "")   # "Claude ajliin tailan" — service account-д Viewer
 TAB_TASK = "Ажлууд"    # хийх ажлын жагсаалт
 TAB_NOTE = "Ажлын тэмдэглэл"   # ажил дээр өдөр өдрөөр юу болсныг чөлөөтэй бичнэ
 NOTE_HEADERS = ["Ажил ID", "Огноо", "Цаг", "Бичлэг", "Хэн"]
@@ -1114,6 +1115,27 @@ class SheetsClient:
         now = datetime.now()
         row = [date, ""] if date else [now.strftime("%Y-%m-%d"), now.strftime("%H:%M")]
         self._append_row(TAB_LOG, row + [text, tag, "", who, team])
+
+    def import_claude_log(self, date: str) -> int:
+        """CLAUDE_LOG_SHEET_ID (Sheet1: Огноо, Төсөл, Хийсэн ажил, Үр дүн, Эх сурвалж)-ийн тухайн өдрийн мөрүүдийг
+        Тайлан таб руу (вэбийн тайлантай адил) нэмнэ. Тайланд ижил өдөр ижил текст байвал алгасна. Нэмсэн тоог буцаана."""
+        if not CLAUDE_LOG_SHEET_ID:
+            return 0
+        have = {(_safe(r, 0), _safe(r, 2)) for r in self._get_rows(TAB_LOG)[1:]}
+        rows = []
+        for r in self._get_rows("Sheet1", CLAUDE_LOG_SHEET_ID)[1:]:
+            proj, work, res = _safe(r, 1), _safe(r, 2), _safe(r, 3)
+            if _safe(r, 0)[:10] != date or not work:
+                continue
+            text = (f"{proj}: " if proj else "") + work + (f" — {res}" if res else "")
+            if (date, text) in have:
+                continue
+            have.add((date, text))
+            tag = next((t for t in TAGS if t.lower() == proj.lower()), "")   # хоосон → уншихдаа автомат
+            rows.append([date, "", text, tag, "", ADMIN, ""])
+        if rows:
+            self._append_rows(TAB_LOG, rows)
+        return len(rows)
 
     def get_log(self, start: str, end: str, tag: str = "") -> list[dict]:
         """start..end (YYYY-MM-DD, хоёулаа орно) хоорондох бичлэгүүд. tag өгвөл шүүнэ."""
